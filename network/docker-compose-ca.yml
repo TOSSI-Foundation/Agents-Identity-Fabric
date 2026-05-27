@@ -1,0 +1,107 @@
+version: '3.7'
+
+networks:
+  fabric_test:
+    name: fabric_test
+
+volumes:
+  ca_securityorg:
+  ca_businessorg:
+  ca_auditorg:
+
+services:
+
+  ca_securityorg:
+    image: hyperledger/fabric-ca:1.5.21
+    container_name: ca_securityorg
+    environment:
+      - FABRIC_CA_HOME=/etc/hyperledger/fabric-ca-server
+      - FABRIC_CA_SERVER_CA_NAME=ca-securityorg
+      - FABRIC_CA_SERVER_TLS_ENABLED=true
+      - FABRIC_CA_SERVER_PORT=7054
+      # SANs for the CA's self-signed TLS cert. Without this the cert is issued for
+      # only the container ID and localhost, so any in-network client dialling the
+      # compose DNS name gets 'tls: bad certificate'. That made a from-scratch
+      # bootstrap impossible; it was masked while generated crypto material from an
+      # earlier run was still present on disk.
+      - FABRIC_CA_SERVER_CSR_HOSTS=ca.securityorg.example.com,ca_securityorg,localhost,127.0.0.1
+      - FABRIC_CA_SERVER_OPERATIONS_LISTENADDRESS=0.0.0.0:17054
+    ports:
+      - "7054:7054"
+      - "17054:17054"
+    command: sh -c 'fabric-ca-server start -b admin:adminpw -d'
+    volumes:
+      - ./organizations/fabric-ca/securityorg:/etc/hyperledger/fabric-ca-server
+      - ca_securityorg:/etc/hyperledger/fabric-ca-server/state
+    networks:
+      fabric_test:
+        aliases:
+          - ca.securityorg.example.com
+    healthcheck:
+      test: ["CMD", "fabric-ca-client", "getcainfo", "-u", "https://localhost:7054", "--tls.certfiles", "/etc/hyperledger/fabric-ca-server/tls-cert.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  ca_businessorg:
+    image: hyperledger/fabric-ca:1.5.21
+    container_name: ca_businessorg
+    environment:
+      - FABRIC_CA_HOME=/etc/hyperledger/fabric-ca-server
+      - FABRIC_CA_SERVER_CA_NAME=ca-businessorg
+      - FABRIC_CA_SERVER_TLS_ENABLED=true
+      - FABRIC_CA_SERVER_PORT=8054
+      # SANs for the CA's self-signed TLS cert. Without this the cert is issued for
+      # only the container ID and localhost, so any in-network client dialling the
+      # compose DNS name gets 'tls: bad certificate'. That made a from-scratch
+      # bootstrap impossible; it was masked while generated crypto material from an
+      # earlier run was still present on disk.
+      - FABRIC_CA_SERVER_CSR_HOSTS=ca.businessorg.example.com,ca_businessorg,localhost,127.0.0.1
+      - FABRIC_CA_SERVER_OPERATIONS_LISTENADDRESS=0.0.0.0:18054
+    ports:
+      - "8054:8054"
+      - "18054:18054"
+    command: sh -c 'fabric-ca-server start -b admin:adminpw -d'
+    volumes:
+      - ./organizations/fabric-ca/businessorg:/etc/hyperledger/fabric-ca-server
+      - ca_businessorg:/etc/hyperledger/fabric-ca-server/state
+    networks:
+      - fabric_test
+    healthcheck:
+      test: ["CMD", "fabric-ca-client", "getcainfo", "-u", "https://localhost:8054", "--tls.certfiles", "/etc/hyperledger/fabric-ca-server/tls-cert.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  ca_auditorg:
+    image: hyperledger/fabric-ca:1.5.21
+    container_name: ca_auditorg
+    environment:
+      - FABRIC_CA_HOME=/etc/hyperledger/fabric-ca-server
+      - FABRIC_CA_SERVER_CA_NAME=ca-auditorg
+      - FABRIC_CA_SERVER_TLS_ENABLED=true
+      - FABRIC_CA_SERVER_PORT=9054
+      # SANs for the CA's self-signed TLS cert. Without this the cert is issued for
+      # only the container ID and localhost, so any in-network client dialling the
+      # compose DNS name gets 'tls: bad certificate'. That made a from-scratch
+      # bootstrap impossible; it was masked while generated crypto material from an
+      # earlier run was still present on disk.
+      - FABRIC_CA_SERVER_CSR_HOSTS=ca.auditorg.example.com,ca_auditorg,localhost,127.0.0.1
+      - FABRIC_CA_SERVER_OPERATIONS_LISTENADDRESS=0.0.0.0:19054
+    ports:
+      - "9054:9054"
+      - "19054:19054"
+    command: sh -c 'fabric-ca-server start -b admin:adminpw -d'
+    volumes:
+      - ./organizations/fabric-ca/auditorg:/etc/hyperledger/fabric-ca-server
+      - ca_auditorg:/etc/hyperledger/fabric-ca-server/state
+    networks:
+      - fabric_test
+    healthcheck:
+      test: ["CMD", "fabric-ca-client", "getcainfo", "-u", "https://localhost:9054", "--tls.certfiles", "/etc/hyperledger/fabric-ca-server/tls-cert.pem"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s

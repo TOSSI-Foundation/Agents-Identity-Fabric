@@ -1,0 +1,210 @@
+################################################################################
+# configtx.yaml — Agent Identity Fabric
+# Fabric 2.5.16 | Single-node Raft orderer (dev-only)
+# Channel: agent-trust-channel
+################################################################################
+
+Organizations:
+  - &OrdererOrg
+    Name: OrdererOrg
+    ID: OrdererMSP
+    MSPDir: ./organizations/ordererOrganizations/example.com/msp
+    Policies:
+      Readers:
+        Type: Signature
+        Rule: "OR('OrdererMSP.member')"
+      Writers:
+        Type: Signature
+        Rule: "OR('OrdererMSP.member')"
+      Admins:
+        Type: Signature
+        Rule: "OR('OrdererMSP.admin')"
+
+  - &SecurityOrg
+    Name: SecurityOrgMSP
+    ID: SecurityOrgMSP
+    MSPDir: ./organizations/peerOrganizations/securityorg.example.com/msp
+    Policies:
+      Readers:
+        Type: Signature
+        Rule: "OR('SecurityOrgMSP.admin', 'SecurityOrgMSP.peer', 'SecurityOrgMSP.client')"
+      Writers:
+        Type: Signature
+        Rule: "OR('SecurityOrgMSP.admin', 'SecurityOrgMSP.client')"
+      Admins:
+        Type: Signature
+        Rule: "OR('SecurityOrgMSP.admin')"
+      Endorsement:
+        Type: Signature
+        Rule: "OR('SecurityOrgMSP.peer')"
+    AnchorPeers:
+      - Host: peer0.securityorg.example.com
+        Port: 7051
+
+  - &BusinessOrg
+    Name: BusinessOrgMSP
+    ID: BusinessOrgMSP
+    MSPDir: ./organizations/peerOrganizations/businessorg.example.com/msp
+    Policies:
+      Readers:
+        Type: Signature
+        Rule: "OR('BusinessOrgMSP.admin', 'BusinessOrgMSP.peer', 'BusinessOrgMSP.client')"
+      Writers:
+        Type: Signature
+        Rule: "OR('BusinessOrgMSP.admin', 'BusinessOrgMSP.client')"
+      Admins:
+        Type: Signature
+        Rule: "OR('BusinessOrgMSP.admin')"
+      Endorsement:
+        Type: Signature
+        Rule: "OR('BusinessOrgMSP.peer')"
+    AnchorPeers:
+      - Host: peer0.businessorg.example.com
+        Port: 9051
+
+  - &AuditOrg
+    Name: AuditOrgMSP
+    ID: AuditOrgMSP
+    MSPDir: ./organizations/peerOrganizations/auditorg.example.com/msp
+    Policies:
+      Readers:
+        Type: Signature
+        Rule: "OR('AuditOrgMSP.admin', 'AuditOrgMSP.peer', 'AuditOrgMSP.client')"
+      Writers:
+        Type: Signature
+        Rule: "OR('AuditOrgMSP.admin', 'AuditOrgMSP.client')"
+      Admins:
+        Type: Signature
+        Rule: "OR('AuditOrgMSP.admin')"
+      Endorsement:
+        Type: Signature
+        Rule: "OR('AuditOrgMSP.peer')"
+    AnchorPeers:
+      - Host: peer0.auditorg.example.com
+        Port: 11051
+
+################################################################################
+# Capabilities
+################################################################################
+Capabilities:
+  Channel: &ChannelCapabilities
+    V2_0: true
+
+  Orderer: &OrdererCapabilities
+    V2_0: true
+
+  Application: &ApplicationCapabilities
+    V2_0: true
+
+################################################################################
+# Application defaults
+################################################################################
+Application: &ApplicationDefaults
+  Organizations:
+  Policies:
+    Readers:
+      Type: ImplicitMeta
+      Rule: "ANY Readers"
+    Writers:
+      Type: ImplicitMeta
+      Rule: "ANY Writers"
+    Admins:
+      Type: ImplicitMeta
+      Rule: "MAJORITY Admins"
+    LifecycleEndorsement:
+      Type: ImplicitMeta
+      Rule: "MAJORITY Endorsement"
+    Endorsement:
+      Type: ImplicitMeta
+      Rule: "MAJORITY Endorsement"
+  Capabilities:
+    <<: *ApplicationCapabilities
+
+################################################################################
+# Orderer defaults
+################################################################################
+Orderer: &OrdererDefaults
+  OrdererType: etcdraft
+
+  Addresses:
+    - orderer.example.com:7050
+
+  EtcdRaft:
+    Consenters:
+      - Host: orderer.example.com
+        Port: 7050
+        ClientTLSCert: ./organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls/server.crt
+        ServerTLSCert: ./organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls/server.crt
+
+  BatchTimeout: 2s
+  BatchSize:
+    MaxMessageCount: 10
+    AbsoluteMaxBytes: 99 MB
+    PreferredMaxBytes: 512 KB
+
+  Organizations:
+
+  Policies:
+    Readers:
+      Type: ImplicitMeta
+      Rule: "ANY Readers"
+    Writers:
+      Type: ImplicitMeta
+      Rule: "ANY Writers"
+    Admins:
+      Type: ImplicitMeta
+      Rule: "MAJORITY Admins"
+    BlockValidation:
+      Type: ImplicitMeta
+      Rule: "ANY Writers"
+
+  Capabilities:
+    <<: *OrdererCapabilities
+
+################################################################################
+# Channel defaults
+################################################################################
+Channel: &ChannelDefaults
+  Policies:
+    Readers:
+      Type: ImplicitMeta
+      Rule: "ANY Readers"
+    Writers:
+      Type: ImplicitMeta
+      Rule: "ANY Writers"
+    Admins:
+      Type: ImplicitMeta
+      Rule: "MAJORITY Admins"
+  Capabilities:
+    <<: *ChannelCapabilities
+
+################################################################################
+# Profiles
+################################################################################
+Profiles:
+  AgentTrustGenesis:
+    <<: *ChannelDefaults
+    Orderer:
+      <<: *OrdererDefaults
+      Organizations:
+        - *OrdererOrg
+      Capabilities:
+        <<: *OrdererCapabilities
+    Consortiums:
+      AgentTrustConsortium:
+        Organizations:
+          - *SecurityOrg
+          - *BusinessOrg
+          - *AuditOrg
+
+  AgentTrustChannel:
+    Consortium: AgentTrustConsortium
+    <<: *ChannelDefaults
+    Application:
+      <<: *ApplicationDefaults
+      Organizations:
+        - *SecurityOrg
+        - *BusinessOrg
+        - *AuditOrg
+      Capabilities:
+        <<: *ApplicationCapabilities
