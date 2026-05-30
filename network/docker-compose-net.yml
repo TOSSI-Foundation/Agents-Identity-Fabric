@@ -1,0 +1,250 @@
+version: '3.7'
+
+networks:
+  fabric_test:
+    name: fabric_test
+
+volumes:
+  orderer.example.com:
+  peer0.securityorg.example.com:
+  peer0.businessorg.example.com:
+  peer0.auditorg.example.com:
+
+services:
+
+  ############################################################
+  # Orderer
+  ############################################################
+  orderer.example.com:
+    container_name: orderer.example.com
+    image: hyperledger/fabric-orderer:2.5.16
+    labels:
+      service: hyperledger-fabric
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - ORDERER_GENERAL_LISTENADDRESS=0.0.0.0
+      - ORDERER_GENERAL_LISTENPORT=7050
+      - ORDERER_GENERAL_LOCALMSPID=OrdererMSP
+      - ORDERER_GENERAL_LOCALMSPDIR=/var/hyperledger/orderer/msp
+      # TLS
+      - ORDERER_GENERAL_TLS_ENABLED=true
+      - ORDERER_GENERAL_TLS_PRIVATEKEY=/var/hyperledger/orderer/tls/server.key
+      - ORDERER_GENERAL_TLS_CERTIFICATE=/var/hyperledger/orderer/tls/server.crt
+      - ORDERER_GENERAL_TLS_ROOTCAS=[/var/hyperledger/orderer/tls/ca.crt]
+      # Raft cluster TLS
+      - ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE=/var/hyperledger/orderer/tls/server.crt
+      - ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY=/var/hyperledger/orderer/tls/server.key
+      - ORDERER_GENERAL_CLUSTER_ROOTCAS=[/var/hyperledger/orderer/tls/ca.crt]
+      # Genesis
+      - ORDERER_GENERAL_BOOTSTRAPMETHOD=file
+      - ORDERER_GENERAL_BOOTSTRAPFILE=/var/hyperledger/orderer/orderer.genesis.block
+      # Operations
+      - ORDERER_OPERATIONS_LISTENADDRESS=orderer.example.com:9443
+      - ORDERER_METRICS_PROVIDER=prometheus
+    working_dir: /root
+    command: orderer
+    volumes:
+      - ../network/system-genesis-block/genesis.block:/var/hyperledger/orderer/orderer.genesis.block
+      - ../network/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp:/var/hyperledger/orderer/msp
+      - ../network/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls:/var/hyperledger/orderer/tls
+      - orderer.example.com:/var/hyperledger/production/orderer
+    ports:
+      - "7050:7050"
+      - "9443:9443"
+    networks:
+      - fabric_test
+
+  ############################################################
+  # SecurityOrg Peer
+  ############################################################
+  peer0.securityorg.example.com:
+    container_name: peer0.securityorg.example.com
+    image: hyperledger/fabric-peer:2.5.16
+    labels:
+      service: hyperledger-fabric
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=fabric_test
+      - CORE_PEER_ID=peer0.securityorg.example.com
+      - CORE_PEER_ADDRESS=peer0.securityorg.example.com:7051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:7051
+      - CORE_PEER_CHAINCODEADDRESS=peer0.securityorg.example.com:7052
+      - CORE_PEER_CHAINCODELISTENADDRESS=0.0.0.0:7052
+      - CORE_PEER_GOSSIP_BOOTSTRAP=peer0.securityorg.example.com:7051
+      - CORE_PEER_GOSSIP_EXTERNALENDPOINT=peer0.securityorg.example.com:7051
+      - CORE_PEER_LOCALMSPID=SecurityOrgMSP
+      - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
+      # Chaincode keepalive: peer sends a KEEPALIVE data frame to the chaincode
+      # every 30s. Fixes the "too_many_pings"/ENHANCE_YOUR_CALM crash — without
+      # periodic data on an idle stream, the chaincode shim's hardcoded 60s
+      # client keepalive pings accrue strikes (gRPC has no grace window,
+      # grpc/grpc#28830) and the peer's chaincode-facing gRPC server (hardcoded
+      # ServerMinInterval=60s, PermitWithoutStream=true) sends GOAWAY and kills
+      # the container. Default is 0 (off). Peers read core.yaml from the image,
+      # not network/peercfg, so this MUST be set as an env var here.
+      - CORE_CHAINCODE_KEEPALIVE=30
+      # TLS
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
+      - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
+      - CORE_PEER_TLS_ROOTCERT_FILE=/etc/hyperledger/fabric/tls/ca.crt
+      # Operations
+      - CORE_OPERATIONS_LISTENADDRESS=peer0.securityorg.example.com:9444
+      - CORE_METRICS_PROVIDER=prometheus
+      # Ledger
+      - CORE_LEDGER_STATE_STATEDATABASE=goleveldb
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../network/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/msp:/etc/hyperledger/fabric/msp
+      - ../network/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls:/etc/hyperledger/fabric/tls
+      - peer0.securityorg.example.com:/var/hyperledger/production
+    working_dir: /root
+    command: peer node start
+    ports:
+      - "7051:7051"
+      - "9444:9444"
+    networks:
+      - fabric_test
+    depends_on:
+      - orderer.example.com
+
+  ############################################################
+  # BusinessOrg Peer
+  ############################################################
+  peer0.businessorg.example.com:
+    container_name: peer0.businessorg.example.com
+    image: hyperledger/fabric-peer:2.5.16
+    labels:
+      service: hyperledger-fabric
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=fabric_test
+      - CORE_PEER_ID=peer0.businessorg.example.com
+      - CORE_PEER_ADDRESS=peer0.businessorg.example.com:9051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:9051
+      - CORE_PEER_CHAINCODEADDRESS=peer0.businessorg.example.com:9052
+      - CORE_PEER_CHAINCODELISTENADDRESS=0.0.0.0:9052
+      - CORE_PEER_GOSSIP_BOOTSTRAP=peer0.businessorg.example.com:9051
+      - CORE_PEER_GOSSIP_EXTERNALENDPOINT=peer0.businessorg.example.com:9051
+      - CORE_PEER_LOCALMSPID=BusinessOrgMSP
+      - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
+      # Chaincode keepalive — see SecurityOrg peer above for full rationale.
+      # Sends a KEEPALIVE data frame to the chaincode every 30s so the shim's
+      # 60s client pings never accrue strikes -> no too_many_pings GOAWAY.
+      - CORE_CHAINCODE_KEEPALIVE=30
+      # TLS
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
+      - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
+      - CORE_PEER_TLS_ROOTCERT_FILE=/etc/hyperledger/fabric/tls/ca.crt
+      # Operations
+      - CORE_OPERATIONS_LISTENADDRESS=peer0.businessorg.example.com:9445
+      - CORE_METRICS_PROVIDER=prometheus
+      # Ledger
+      - CORE_LEDGER_STATE_STATEDATABASE=goleveldb
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../network/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/msp:/etc/hyperledger/fabric/msp
+      - ../network/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/tls:/etc/hyperledger/fabric/tls
+      - peer0.businessorg.example.com:/var/hyperledger/production
+    working_dir: /root
+    command: peer node start
+    ports:
+      - "9051:9051"
+      - "9445:9445"
+    networks:
+      - fabric_test
+    depends_on:
+      - orderer.example.com
+
+  ############################################################
+  # AuditOrg Peer
+  ############################################################
+  peer0.auditorg.example.com:
+    container_name: peer0.auditorg.example.com
+    image: hyperledger/fabric-peer:2.5.16
+    labels:
+      service: hyperledger-fabric
+    environment:
+      - FABRIC_LOGGING_SPEC=INFO
+      - CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE=fabric_test
+      - CORE_PEER_ID=peer0.auditorg.example.com
+      - CORE_PEER_ADDRESS=peer0.auditorg.example.com:11051
+      - CORE_PEER_LISTENADDRESS=0.0.0.0:11051
+      - CORE_PEER_CHAINCODEADDRESS=peer0.auditorg.example.com:11052
+      - CORE_PEER_CHAINCODELISTENADDRESS=0.0.0.0:11052
+      - CORE_PEER_GOSSIP_BOOTSTRAP=peer0.auditorg.example.com:11051
+      - CORE_PEER_GOSSIP_EXTERNALENDPOINT=peer0.auditorg.example.com:11051
+      - CORE_PEER_LOCALMSPID=AuditOrgMSP
+      - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
+      # Chaincode keepalive — see SecurityOrg peer above for full rationale.
+      # Sends a KEEPALIVE data frame to the chaincode every 30s so the shim's
+      # 60s client pings never accrue strikes -> no too_many_pings GOAWAY.
+      - CORE_CHAINCODE_KEEPALIVE=30
+      # TLS
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_CERT_FILE=/etc/hyperledger/fabric/tls/server.crt
+      - CORE_PEER_TLS_KEY_FILE=/etc/hyperledger/fabric/tls/server.key
+      - CORE_PEER_TLS_ROOTCERT_FILE=/etc/hyperledger/fabric/tls/ca.crt
+      # Operations
+      - CORE_OPERATIONS_LISTENADDRESS=peer0.auditorg.example.com:9446
+      - CORE_METRICS_PROVIDER=prometheus
+      # Ledger
+      - CORE_LEDGER_STATE_STATEDATABASE=goleveldb
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../network/organizations/peerOrganizations/auditorg.example.com/peers/peer0.auditorg.example.com/msp:/etc/hyperledger/fabric/msp
+      - ../network/organizations/peerOrganizations/auditorg.example.com/peers/peer0.auditorg.example.com/tls:/etc/hyperledger/fabric/tls
+      - peer0.auditorg.example.com:/var/hyperledger/production
+    working_dir: /root
+    command: peer node start
+    ports:
+      - "11051:11051"
+      - "9446:9446"
+    networks:
+      - fabric_test
+    depends_on:
+      - orderer.example.com
+
+  ############################################################
+  # CLI (fabric-tools)
+  ############################################################
+  cli:
+    container_name: cli
+    image: hyperledger/fabric-tools:2.5.16
+    labels:
+      service: hyperledger-fabric
+    tty: true
+    stdin_open: true
+    environment:
+      - GOPATH=/opt/gopath
+      - FABRIC_LOGGING_SPEC=INFO
+      - FABRIC_CFG_PATH=/etc/hyperledger/peercfg
+      # Default to SecurityOrg peer
+      - CORE_PEER_ID=cli
+      - CORE_PEER_ADDRESS=peer0.securityorg.example.com:7051
+      - CORE_PEER_LOCALMSPID=SecurityOrgMSP
+      - CORE_PEER_TLS_ENABLED=true
+      - CORE_PEER_TLS_CERT_FILE=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls/server.crt
+      - CORE_PEER_TLS_KEY_FILE=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls/server.key
+      - CORE_PEER_TLS_ROOTCERT_FILE=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls/ca.crt
+      - CORE_PEER_MSPCONFIGPATH=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/users/Admin@securityorg.example.com/msp
+      - ORDERER_CA=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem
+    working_dir: /opt/gopath/src/github.com/hyperledger/fabric/peer
+    command: /bin/bash
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Org crypto material
+      - ../network/organizations:/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations
+      # Channel artifacts
+      - ../network/channel-artifacts:/opt/gopath/src/github.com/hyperledger/fabric/peer/channel-artifacts
+      # Chaincode source
+      - ../chaincode:/opt/gopath/src/github.com/chaincode
+      # peer config
+      - ../network/peercfg:/etc/hyperledger/peercfg
+    networks:
+      - fabric_test
+    depends_on:
+      - peer0.securityorg.example.com
+      - peer0.businessorg.example.com
+      - peer0.auditorg.example.com
