@@ -1,0 +1,241 @@
+# Agent Identity Fabric — application layer compose.
+# Prerequisites: Fabric network must be running (make fabric-up or scripts/network-up.sh)
+#
+# Services: Keycloak, identity-service, trust gateway, MCP demo server
+# Network: joins the existing fabric_test network so services can reach Fabric peers
+#
+# Optional monitoring (Prometheus + Grafana): NOT started by default. Both
+# services carry `profiles: [monitoring]`, so plain `docker compose up` (and
+# `make up`/`make app-up`) never touches them. Start explicitly with
+# `make monitoring-up` (or `docker compose --profile monitoring up -d`).
+
+name: agent-identity-fabric
+
+networks:
+  fabric_test:
+    external: true  # Created by network-up.sh / docker-compose-net.yml
+  app_net:
+    name: app_net
+
+volumes:
+  keycloak_data:
+  prometheus_data:
+  grafana_data:
+
+services:
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.3
+    container_name: keycloak  # Scripts use 'docker exec keycloak' — must match
+    command: [start-dev, --import-realm]
+    env_file:
+      - path: oauth/.env
+        required: false  # Copy oauth/.env.example -> oauth/.env and fill secrets before running
+    environment:
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"  # exposes /metrics on the management port (9000) for Prometheus
+      KC_HOSTNAME: localhost
+    ports:
+      - "8080:8080"
+      - "9000:9000"  # Keycloak 26 management interface (health/ready endpoint)
+    volumes:
+      - ./oauth/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+      - keycloak_data:/opt/keycloak/data
+    networks:
+      - app_net
+    healthcheck:
+      # Keycloak 26 has no curl/wget; health is on the management port (9000).
+      # Use bash /dev/tcp to make a raw HTTP request without external tools.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 45s
+
+  identity-service:
+    build:
+      context: ./identity-service
+      dockerfile: Dockerfile
+    env_file:
+      - path: identity-service/.env
+        required: false
+    environment:
+      LISTEN_ADDR: ":8082"
+      KEYCLOAK_URL: "http://keycloak:8080"
+      PROVISIONER_CERT_PATH: "/app/keystore/provisioner-cert.pem"
+      PROVISIONER_KEY_PATH: "/app/keystore/provisioner-key.pem"
+      CA_URL: "https://ca.securityorg.example.com:7054"
+      CA_NAME: "ca-securityorg"
+      CA_TLS_CERT: "/app/ca/tls-cert.pem"
+      CA_ADMIN_SECRET: "adminpw"
+      PEER_ENDPOINT: "peer0.securityorg.example.com:7051"
+      PEER_TLS_CERT: "/app/peer-tls/ca.crt"
+      MSP_ID: "SecurityOrgMSP"
+      CHANNEL_NAME: "agent-trust-channel"
+      WALLET_DIR: "/app/wallet"
+      # Control-plane mTLS. identity-service is the most privileged component in
+      # the system (it holds the provisioner identity). It is reachable only on
+      # app_net — no host port is published — and additionally requires a client
+      # cert from the Fabric CA whose CN is on the allowlist below. Provision the
+      # server cert + a caller cert with scripts/gen-secrets.sh (see docs).
+      IDENTITY_TLS_CERT: "/app/tls/server.crt"
+      IDENTITY_TLS_KEY: "/app/tls/server.key"
+      IDENTITY_CLIENT_CA: "/app/tls/client-ca.crt"
+      IDENTITY_ALLOWED_CLIENT_CNS: "system-provisioner"
+    # No host port: identity-service is an internal control plane, reachable only
+    # by the gateway/provisioning tools over app_net. To reach it from the host
+    # for operations, uncomment a LOOPBACK-ONLY binding (never 0.0.0.0):
+    #   ports:
+    #     - "127.0.0.1:8082:8082"
+    expose:
+      - "8082"
+    volumes:
+      - ./identity-service/tls:/app/tls:ro
+      - ./identity-service/keystore:/app/keystore:ro
+      - ./identity-service/wallet:/app/wallet
+      - ./network/organizations/fabric-ca/securityorg:/app/ca:ro
+      - ./network/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls:/app/peer-tls:ro
+    networks:
+      - app_net
+      - fabric_test
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    env_file:
+      - path: gateway/.env
+        required: false  # Copy gateway/.env.example -> gateway/.env and fill secrets before running
+    environment:
+      LISTEN_ADDR: ":9090"
+      METRICS_ADDR: ":9091"  # plain HTTP, separate from the mTLS pipeline listener
+      # Overridable via a root .env (docker compose auto-loads it) without
+      # editing this file each time -- e.g. to point at a different tool
+      # server: DOWNSTREAM_URL=http://<host>:<port>, and blank the three
+      # cert vars below to drop mTLS to it (gateway/checker.go's newPipeline
+      # only builds the mTLS transport when DOWNSTREAM_CLIENT_CERT is set).
+      # For a tool server running on the DOCKER HOST rather than in a
+      # container, use DOWNSTREAM_URL=http://host.docker.internal:<port> --
+      # see extra_hosts below. Don't hardcode the host's LAN IP: it breaks
+      # on DHCP renewal, a wifi change, or moving the stack to another box.
+      DOWNSTREAM_URL: "${DOWNSTREAM_URL:-https://mcp-demo:8181}"
+      # Gateway->MCP mutual TLS. Reuses the provisioner keypair the gateway already
+      # holds for the ledger, so this adds no new secret and no extra setup step.
+      DOWNSTREAM_CLIENT_CERT: "${DOWNSTREAM_CLIENT_CERT-/app/keystore/provisioner-cert.pem}"
+      DOWNSTREAM_CLIENT_KEY: "${DOWNSTREAM_CLIENT_KEY-/app/keystore/provisioner-key.pem}"
+      DOWNSTREAM_CA: "${DOWNSTREAM_CA-/app/mcp-ca/server.crt}"
+      # Empty by default = single-backend mode via DOWNSTREAM_URL above,
+      # unchanged. Set to /app/tool-routes.yaml to opt into per-tool routing.
+      TOOL_ROUTES_PATH: "${TOOL_ROUTES_PATH-}"
+      KEYCLOAK_URL: "http://keycloak:8080"
+      PEER_ENDPOINT: "peer0.securityorg.example.com:7051"
+      GATEWAY_TLS_CERT: "/app/tls/server.crt"
+      GATEWAY_TLS_KEY: "/app/tls/server.key"
+      FABRIC_CA_ROOT_CERT: "/app/ca/ca-cert.pem"
+      PROVISIONER_CERT_PATH: "/app/keystore/provisioner-cert.pem"
+      PROVISIONER_KEY_PATH: "/app/keystore/provisioner-key.pem"
+      PEER_TLS_CERT: "/app/peer-tls/ca.crt"
+      OPA_BUNDLE_PATH: "/app/policy"
+    ports:
+      - "9090:9090"
+      - "9091:9091"
+    # Makes host.docker.internal resolve to the docker host from inside this
+    # container (Docker resolves the "host-gateway" literal itself). Native on
+    # Docker Desktop, needs this line on Linux. Lets DOWNSTREAM_URL name a tool
+    # server running on the host without hardcoding an IP that changes.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./network/organizations/fabric-ca/securityorg:/app/ca:ro
+      - ./identity-service/keystore:/app/keystore:ro
+      - ./network/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls:/app/peer-tls:ro
+      - ./policy:/app/policy:ro
+      - ./gateway/tls:/app/tls:ro
+      - ./mcp-demo/tls:/app/mcp-ca:ro
+      - ./cmd/provision-agents/tool-endpoints.yaml:/app/tool-routes.yaml:ro
+    networks:
+      - app_net
+      - fabric_test
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  # No published port here, deliberately: docs/THREAT_MODEL.md §3 states the
+  # load-bearing assumption "the MCP server accepts connections only from the
+  # gateway." Publishing 8181 to the host would let anything that can reach
+  # this machine skip all 5 gateway checks and call mcp-demo directly. Reached
+  # only via the gateway container, over app_net, at DOWNSTREAM_URL above
+  # (http://mcp-demo:8181).
+  mcp-demo:
+    build:
+      context: ./mcp-demo
+      dockerfile: Dockerfile
+    environment:
+      MCP_LISTEN_ADDR: ":8181"
+      # Mutual TLS: only a client presenting a Fabric-CA-issued certificate whose
+      # CN matches MCP_ALLOWED_CLIENT_CN may connect. This is what makes "the MCP
+      # server accepts connections only from the gateway" an ENFORCED property
+      # rather than a deployment assumption (docs/THREAT_MODEL.md §3). Chain
+      # validity alone is not enough — every agent cert is also Fabric-issued —
+      # hence the CN pin.
+      MCP_TLS_CERT: "/app/tls/server.crt"
+      MCP_TLS_KEY: "/app/tls/server.key"
+      MCP_CLIENT_CA: "/app/ca/ca-cert.pem"
+      MCP_ALLOWED_CLIENT_CN: "system-provisioner"
+      # Credentials for the container healthcheck, which dials /health over the
+      # same mTLS path so the probe proves the real boundary works.
+      MCP_HEALTH_CERT: "/app/keystore/provisioner-cert.pem"
+      MCP_HEALTH_KEY: "/app/keystore/provisioner-key.pem"
+    volumes:
+      - ./mcp-demo/tls:/app/tls:ro
+      - ./network/organizations/fabric-ca/securityorg:/app/ca:ro
+      - ./identity-service/keystore:/app/keystore:ro
+    networks:
+      - app_net
+    healthcheck:
+      test: ["CMD", "/mcp-demo", "-healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ── Optional monitoring (profile: monitoring) ──────────────────────────────
+  # `docker compose up` alone never starts these. Bring up with
+  # `make monitoring-up` / `docker compose --profile monitoring up -d`.
+
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.7.2
+    container_name: prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "9099:9090"  # 9090 is already the gateway's mTLS port on the host
+    networks:
+      - app_net
+      - fabric_test  # to scrape the Fabric orderer/peer operations endpoints (9443-9446)
+
+  grafana:
+    profiles: ["monitoring"]
+    image: grafana/grafana:12.3.1
+    container_name: grafana
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"   # dev/demo only — no auth in front of Grafana
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    networks:
+      - app_net
+    depends_on:
+      - prometheus
