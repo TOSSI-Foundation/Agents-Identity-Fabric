@@ -1,0 +1,13 @@
+# Points Grafana at the dashboard JSON files mounted into the container —
+# the "AIF Overview" dashboard loads automatically, no manual import.
+apiVersion: 1
+
+providers:
+  - name: aif
+    orgId: 1
+    folder: "Agent Identity Fabric"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

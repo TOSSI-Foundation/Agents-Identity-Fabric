@@ -1,0 +1,423 @@
+{
+  "title": "Agent Identity Fabric \u2014 Overview",
+  "uid": "aif-overview",
+  "tags": [
+    "aif",
+    "identity",
+    "gateway"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "type": "row",
+      "title": "Trust gateway \u2014 the 5-check pipeline",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 100
+    },
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Pipeline throughput (req/s, by outcome)",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(aif_gateway_requests_total[$__rate_interval])) by (outcome)",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Pipeline latency \u2014 p50 / p95 / p99 (allow + deny)",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(aif_gateway_pipeline_duration_seconds_bucket[$__rate_interval])) by (le))",
+          "legendFormat": "p50",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aif_gateway_pipeline_duration_seconds_bucket[$__rate_interval])) by (le))",
+          "legendFormat": "p95",
+          "refId": "B"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(aif_gateway_pipeline_duration_seconds_bucket[$__rate_interval])) by (le))",
+          "legendFormat": "p99",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Denials by which check failed",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(aif_gateway_requests_total{outcome=\"deny\"}[$__rate_interval])) by (denied_check)",
+          "legendFormat": "{{denied_check}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Per-check latency \u2014 p95 (mTLS / DPoP / JWT / Fabric / OPA)",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "description": "Shows which of the 5 checks is the slow one \u2014 e.g. Fabric ledger queries or Keycloak introspection, not just 'the gateway is slow'.",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aif_gateway_check_duration_seconds_bucket[$__rate_interval])) by (le, check))",
+          "legendFormat": "{{check}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "title": "Identity-service \u2014 credential issuance",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "id": 200
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Agents enrolled (total)",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "aif_identity_agents_enrolled_total",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Agents revoked (total)",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "aif_identity_agents_revoked_total",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Enrollment latency, p95 \u2014 total (CreateAgent, the 'token generation' path)",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aif_identity_http_request_duration_seconds_bucket{route=\"/agents\", method=\"POST\"}[$__rate_interval])) by (le))",
+          "legendFormat": "POST /agents p95",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Enrollment latency by sub-step, p95 (CA register / CA enroll / ledger / wallet)",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "description": "Breaks down WHERE enrollment time goes: the CA sign, the Fabric ledger write, or wallet encryption.",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(aif_identity_enroll_step_duration_seconds_bucket[$__rate_interval])) by (le, step))",
+          "legendFormat": "{{step}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "identity-service HTTP requests/s by route + status",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(aif_identity_http_requests_total[$__rate_interval])) by (route, status)",
+          "legendFormat": "{{route}} [{{status}}]",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "title": "Keycloak (OAuth token issuance)",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 30
+      },
+      "id": 300
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Keycloak HTTP request rate (all endpoints, incl. token + introspection)",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "description": "Keycloak's own Micrometer metrics. Per-endpoint breakdown (token vs introspect vs login) needs a 'uri' label \u2014 verify it's present on your Keycloak version before relying on it; this panel deliberately stays at the safe, always-present aggregate.",
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_requests_seconds_count{job=\"keycloak\"}[$__rate_interval]))",
+          "legendFormat": "requests/s",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Keycloak avg HTTP latency",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_requests_seconds_sum{job=\"keycloak\"}[$__rate_interval])) / sum(rate(http_server_requests_seconds_count{job=\"keycloak\"}[$__rate_interval]))",
+          "legendFormat": "avg latency",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
+      "title": "Hyperledger Fabric (orderer + peers)",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "id": 400
+    },
+    {
+      "id": 30,
+      "type": "stat",
+      "title": "Fabric nodes up (orderer + 3 peers)",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum(up{job=\"fabric\"})",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "max": 4
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Peer ledger height, by channel",
+      "gridPos": {
+        "h": 8,
+        "w": 18,
+        "x": 6,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "aif-prometheus"
+      },
+      "description": "Fabric's own operations-service metric (ledger_blockchain_height). Orderer exposes a different metric set (consensus/broadcast); not graphed here to avoid guessing at label names \u2014 see docs.",
+      "targets": [
+        {
+          "expr": "ledger_blockchain_height",
+          "legendFormat": "{{instance}} / {{channel}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": []
+  }
+}

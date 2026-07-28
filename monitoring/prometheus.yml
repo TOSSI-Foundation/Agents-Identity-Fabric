@@ -1,0 +1,49 @@
+# Prometheus scrape config for the Agent Identity Fabric stack.
+# Optional service — see docker-compose.yml's `monitoring` profile.
+#
+# Every target below is a service the app layer or the Fabric network already
+# runs; nothing here needs its own container besides Prometheus itself.
+
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Trust gateway — 5-check pipeline latency/outcome. Plain HTTP on 9091,
+  # deliberately separate from the mTLS pipeline listener on 9090.
+  - job_name: gateway
+    static_configs:
+      - targets: ["gateway:9091"]
+        labels: {service: gateway}
+
+  # identity-service — enrollment (cert/DID issuance) latency, HTTP metrics.
+  - job_name: identity-service
+    static_configs:
+      - targets: ["identity-service:8082"]
+        labels: {service: identity-service}
+
+  # Keycloak — OAuth token issuance rate/latency, introspection, sessions.
+  # Native Quarkus metrics on the management port; requires KC_METRICS_ENABLED
+  # (already set in docker-compose.yml).
+  - job_name: keycloak
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["keycloak:9000"]
+        labels: {service: keycloak}
+
+  # Hyperledger Fabric orderer + peers — native operations/metrics service,
+  # already configured with `metrics.provider: prometheus` in
+  # network/docker-compose-net.yml. Only reachable if the Fabric network
+  # (make fabric-up) is running; targets simply show as "down" otherwise.
+  - job_name: fabric
+    static_configs:
+      - targets:
+          - "orderer.example.com:9443"
+          - "peer0.securityorg.example.com:9444"
+          - "peer0.businessorg.example.com:9445"
+          - "peer0.auditorg.example.com:9446"
+        labels: {service: fabric}
