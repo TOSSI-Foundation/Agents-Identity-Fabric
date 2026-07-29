@@ -1,0 +1,25 @@
+# mcp-tool-endpoints.yaml
+#
+# Two jobs: (1) provision-agents prints a "Gateway endpoints" summary from
+# this file, and (2) if TOOL_ROUTES_PATH points the gateway at this file,
+# `tools.<name>.url` becomes the BACKEND the gateway proxies that action to
+# -- so different tools can live on different servers. Empty (today's
+# state) = single-backend mode, every action goes to DOWNSTREAM_URL,
+# unchanged. Once you add entries here and point TOOL_ROUTES_PATH at this
+# file, it's fail-closed: a granted action missing from this map gets a 502,
+# not a silent fall-through to DOWNSTREAM_URL.
+#
+# Format:
+#
+#   tools:
+#     <tool_name>:             # matches a name in an agent manifest's
+#                               # `tools:` list
+#       url: "http://backend-host:port"   # base URL, no path -- the
+#                                          # original /<tool_name> path is
+#                                          # preserved when proxying
+#       method: <HTTP method>              # informational, for the summary
+#       description: "<what this tool does>"
+
+gateway_base_url: "http://localhost:9090"
+
+tools: {}
