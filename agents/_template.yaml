@@ -1,0 +1,67 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  Agent Identity Fabric — agent manifest template
+#  Copy this file to agents/<your-agent-name>.yaml and edit.
+#  Run 'make provision' after editing to issue an X.509 cert + Keycloak client.
+#
+#  Quick start:
+#    cp agents/_template.yaml agents/my-agent.yaml
+#    # edit agents/my-agent.yaml
+#    make provision
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Unique identifier for this agent (lowercase, hyphens only, no spaces).
+# Used as the Fabric ledger DID suffix and Keycloak client ID.
+# The provisioner writes output to agents/provisioned/<name>/.
+name: my-agent
+
+# Human-readable name shown in logs and the Keycloak Admin UI.
+# If omitted, defaults to the value of `name`.
+display_name: "My Agent"
+
+# AI provider this agent runs on. One of: claude | openai | gemini | codex | custom
+# Affects the credential usage snippet printed by 'make provision' / scripts/provision.sh.
+# The gateway does not enforce this field — it is informational only.
+provider: claude
+
+# Specific model the agent runs on (informational only — not enforced by the gateway).
+# Recorded in agent.json for audit purposes.
+model: claude-sonnet-4-6
+
+# Scopes this agent is permitted to use.
+# These MUST match the scope names defined in policy/gateway.rego.
+# The gateway's OPA policy denies any request whose scope is not in this list.
+# Use underscores (e.g. read_docs), never colons (e.g. read:docs — invalid here).
+scope:
+  - read_docs        # example — replace with your tool scope names
+
+# Tools this agent can invoke through the gateway.
+# Each entry must correspond to a scope listed above AND a tool in
+# cmd/provision-agents/tool-endpoints.yaml (for gateway endpoint lookup).
+# Tools not listed here are blocked by the OPA policy at request time.
+tools:
+  - read_docs
+
+# Maximum delegation chain depth.
+# 1 = this agent cannot delegate to sub-agents (recommended default).
+# 2 = this agent can delegate once (to one level of child sub-agent).
+# Increase only if your architecture requires agent-to-agent delegation.
+# The gateway's ValidateChain check enforces this limit on every request.
+max_delegation_depth: 1
+
+# How long the delegation credential issued at provisioning time is valid (hours).
+# After this period the agent's requests are denied by the Fabric ledger check.
+# To renew, run 'make provision --reprovision' (or pass --reprovision to provision.sh).
+# Default: 720 = 30 days.  Maximum recommended: 8760 = 1 year.
+delegation_expires_hours: 720
+
+# Human owner — the person or service account responsible for this agent.
+# This identity is recorded in the Fabric ledger delegation chain as the
+# "from_identity" at depth 1.  Format: email address or a human DID.
+owner: you@example.com
+
+# Optional free-form tags (list of key: value pairs) for organisational metadata.
+# Not used by the gateway at runtime — stored in agents/provisioned/<name>/agent.json
+# for audit and inventory purposes only.
+tags:
+  - team: engineering
+  - environment: production
