@@ -1,0 +1,20 @@
+# Negative-path agent: its scope grants only tools that are NOT served by
+# server_ops_app. Any call to a real ops tool (get_metrics, scale_service,
+# restart_service, ...) is out of scope and must be denied at check 5 (OPA),
+# never reaching the tool server.
+name: test-agent-deny
+display_name: Test Agent - Deny Path
+provider: claude
+model: claude-sonnet-4-6
+scope:
+  - read_docs
+  - search_docs
+tools:
+  - read_docs
+  - search_docs
+max_delegation_depth: 3
+delegation_expires_hours: 24
+owner: fixtures-deny@example.com
+tags:
+  - department: test
+  - environment: test

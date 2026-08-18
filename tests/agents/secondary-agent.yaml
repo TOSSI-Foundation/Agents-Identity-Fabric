@@ -1,0 +1,24 @@
+# Second positive-path agent: a distinct identity/scope grant, used to prove
+# OPA's per-agent scope isolation and that an action absent from _param_limits
+# (params_ok) requires no parameters at all.
+#
+# Scoped to get_metrics against server_ops_app. get_metrics is absent from
+# policy/gateway.rego's _param_limits map, so the "unconstrained action needs
+# no params" claim holds — see verify-gateway.py. list_services is granted as a
+# second, distinct in-scope action to show scope isolation from test-agent-allow.
+name: test-agent-secondary
+display_name: Test Agent - Secondary Allow Path
+provider: claude
+model: claude-sonnet-4-6
+scope:
+  - get_metrics
+  - list_services
+tools:
+  - get_metrics
+  - list_services
+max_delegation_depth: 3
+delegation_expires_hours: 24
+owner: fixtures-secondary@example.com
+tags:
+  - department: test
+  - environment: test

@@ -1,0 +1,27 @@
+# Baseline agent: in-scope calls must pass all 5 checks against the
+# server_ops_app tool server (the real deployment on this host).
+#
+# Scope grants get_metrics (read-only, always safe) and scale_service (which
+# policy/gateway.rego constrains via _param_limits: replicas in [1,8]). This
+# lets the verify suite exercise, end to end:
+#   - get_metrics            -> 200 (in scope, no params constrained)
+#   - scale_service replicas=4 -> 200 (in scope, param within [1,8])
+#   - scale_service replicas=16 -> 403 (in scope but param over the ceiling)
+#   - restart_service        -> 403 (NOT in scope)
+# restart_service is deliberately excluded so the out-of-scope DENY path is real.
+name: test-agent-allow
+display_name: Test Agent - Allow Path
+provider: claude
+model: claude-sonnet-4-6
+scope:
+  - get_metrics
+  - scale_service
+tools:
+  - get_metrics
+  - scale_service
+max_delegation_depth: 3
+delegation_expires_hours: 24
+owner: fixtures-allow@example.com
+tags:
+  - department: test
+  - environment: test
