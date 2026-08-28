@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-09-03 — Upstream defect fixes from a live integration
+
+Five defects reported against this repo after an integration on a live stack
+(Fabric 2.5.16, Keycloak 26.6.3, OPA 1.17.1). Each was reproduced there and
+verified against source before any change.
+
+- **`cmd/provision-agents/`** ⚠️ **stranded agents** — the Keycloak admin token was
+  fetched once at startup and threaded through the entire provisioning loop. On
+  Keycloak's default 60s master-realm `accessTokenLifespan`, a multi-agent run
+  outlives its own token and every admin call after that point 401s. With
+  `--reprovision` — which revokes before it recreates — a 401 landing in between
+  left the agent revoked with no credential; three of nine agents were stranded
+  that way. Admin calls now go through `kcReq`/`kcJSONReq`, which refresh the token
+  once on a 401 and retry (replaying the request body). The `token` parameter is
+  gone from all nine Keycloak admin helpers, so there is no longer a stale copy to
+  thread. This removes the `accessTokenLifespan` dependency entirely rather than
+  widening the window from the deployment side.
+
 ## 2026-08-08 — Per-tool routing, MCP bridge, tool-server spec, validate-agents
 
 - **`gateway/`** — `TOOL_ROUTES_PATH` (env, default empty): optional per-action

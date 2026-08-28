@@ -335,8 +335,36 @@ func getAdminToken(cfg appConfig) (string, error) {
 	return tok.AccessToken, nil
 }
 
-func listKcScopes(cfg appConfig, token string) ([]kcScope, error) {
-	_, body, err := doReq("GET", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/client-scopes", token, nil, "")
+var kcToken string
+
+func kcReq(cfg appConfig, method, rawURL string, body []byte, contentType string) (int, []byte, error) {
+	send := func() (int, []byte, error) {
+		var r io.Reader
+		if body != nil {
+			r = bytes.NewReader(body)
+		}
+		return doReq(method, rawURL, kcToken, r, contentType)
+	}
+	code, data, err := send()
+	if err != nil || code != http.StatusUnauthorized {
+		return code, data, err
+	}
+	if kcToken, err = getAdminToken(cfg); err != nil {
+		return 0, nil, fmt.Errorf("Keycloak admin token expired mid-run and could not be refreshed: %w", err)
+	}
+	return send()
+}
+
+func kcJSONReq(cfg appConfig, method, rawURL string, body interface{}) (int, []byte, error) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, fmt.Errorf("marshal request: %w", err)
+	}
+	return kcReq(cfg, method, rawURL, b, "application/json")
+}
+
+func listKcScopes(cfg appConfig) ([]kcScope, error) {
+	_, body, err := kcReq(cfg, "GET", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/client-scopes", nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +375,7 @@ func listKcScopes(cfg appConfig, token string) ([]kcScope, error) {
 	return scopes, nil
 }
 
-func createKcScope(cfg appConfig, token, name string) (string, error) {
+func createKcScope(cfg appConfig, name string) (string, error) {
 	payload := map[string]interface{}{
 		"name":     name,
 		"protocol": "openid-connect",
@@ -355,7 +383,7 @@ func createKcScope(cfg appConfig, token, name string) (string, error) {
 			"include.in.token.scope": "true",
 		},
 	}
-	code, _, err := doJSONReq("POST", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/client-scopes", token, payload)
+	code, _, err := kcJSONReq(cfg, "POST", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/client-scopes", payload)
 	if err != nil {
 		return "", err
 	}
@@ -365,7 +393,7 @@ func createKcScope(cfg appConfig, token, name string) (string, error) {
 		return "", fmt.Errorf("create scope %q returned HTTP %d", name, code)
 	}
 	// Re-list to get the new ID.
-	scopes, err := listKcScopes(cfg, token)
+	scopes, err := listKcScopes(cfg)
 	if err != nil {
 		return "", err
 	}
@@ -377,18 +405,18 @@ func createKcScope(cfg appConfig, token, name string) (string, error) {
 	return "", fmt.Errorf("scope %q not found after creation", name)
 }
 
-func ensureKcScope(cfg appConfig, token, name string, existing []kcScope) (string, error) {
+func ensureKcScope(cfg appConfig, name string, existing []kcScope) (string, error) {
 	for _, s := range existing {
 		if s.Name == name {
 			return s.ID, nil
 		}
 	}
-	return createKcScope(cfg, token, name)
+	return createKcScope(cfg, name)
 }
 
-func findKcClient(cfg appConfig, token, clientID string) (string, error) {
+func findKcClient(cfg appConfig, clientID string) (string, error) {
 	endpoint := cfg.KeycloakURL + "/admin/realms/" + cfg.Realm + "/clients?clientId=" + url.QueryEscape(clientID)
-	_, body, err := doReq("GET", endpoint, token, nil, "")
+	_, body, err := kcReq(cfg, "GET", endpoint, nil, "")
 	if err != nil {
 		return "", err
 	}
@@ -404,8 +432,8 @@ func findKcClient(cfg appConfig, token, clientID string) (string, error) {
 	return "", nil
 }
 
-func deleteKcClient(cfg appConfig, token, uuid string) error {
-	code, _, err := doReq("DELETE", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/clients/"+uuid, token, nil, "")
+func deleteKcClient(cfg appConfig, uuid string) error {
+	code, _, err := kcReq(cfg, "DELETE", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/clients/"+uuid, nil, "")
 	if err != nil {
 		return err
 	}
@@ -418,7 +446,7 @@ func deleteKcClient(cfg appConfig, token, uuid string) error {
 // createKcClient creates the Keycloak OAuth2 client for the agent.
 // Returns the internal Keycloak UUID. If the client already exists, returns
 // its existing UUID without error (idempotent).
-func createKcClient(cfg appConfig, token string, m *Manifest) (string, bool, error) {
+func createKcClient(cfg appConfig, m *Manifest) (string, bool, error) {
 	payload := map[string]interface{}{
 		"clientId":                   m.Name,
 		"name":                       m.DisplayName,
@@ -434,13 +462,13 @@ func createKcClient(cfg appConfig, token string, m *Manifest) (string, bool, err
 			"dpop_bound_access_tokens": "true",
 		},
 	}
-	code, _, err := doJSONReq("POST", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/clients", token, payload)
+	code, _, err := kcJSONReq(cfg, "POST", cfg.KeycloakURL+"/admin/realms/"+cfg.Realm+"/clients", payload)
 	if err != nil {
 		return "", false, err
 	}
 	if code == 201 {
 		// Newly created — find UUID by listing.
-		uuid, err := findKcClient(cfg, token, m.Name)
+		uuid, err := findKcClient(cfg, m.Name)
 		if err != nil || uuid == "" {
 			return "", false, fmt.Errorf("client %q created but UUID not found: %v", m.Name, err)
 		}
@@ -448,7 +476,7 @@ func createKcClient(cfg appConfig, token string, m *Manifest) (string, bool, err
 	}
 	if code == 409 {
 		// Already exists — reuse.
-		uuid, err := findKcClient(cfg, token, m.Name)
+		uuid, err := findKcClient(cfg, m.Name)
 		if err != nil || uuid == "" {
 			return "", false, fmt.Errorf("client %q exists but UUID not found: %v", m.Name, err)
 		}
@@ -457,7 +485,7 @@ func createKcClient(cfg appConfig, token string, m *Manifest) (string, bool, err
 	return "", false, fmt.Errorf("create Keycloak client returned HTTP %d", code)
 }
 
-func addAudienceMapper(cfg appConfig, token, clientUUID string) error {
+func addAudienceMapper(cfg appConfig, clientUUID string) error {
 	payload := map[string]interface{}{
 		"name":           "gateway-audience",
 		"protocol":       "openid-connect",
@@ -469,7 +497,7 @@ func addAudienceMapper(cfg appConfig, token, clientUUID string) error {
 		},
 	}
 	endpoint := cfg.KeycloakURL + "/admin/realms/" + cfg.Realm + "/clients/" + clientUUID + "/protocol-mappers/models"
-	code, _, err := doJSONReq("POST", endpoint, token, payload)
+	code, _, err := kcJSONReq(cfg, "POST", endpoint, payload)
 	if err != nil {
 		return err
 	}
@@ -479,9 +507,9 @@ func addAudienceMapper(cfg appConfig, token, clientUUID string) error {
 	return fmt.Errorf("add audience mapper returned HTTP %d", code)
 }
 
-func assignScopeToClient(cfg appConfig, token, clientUUID, scopeID string) error {
+func assignScopeToClient(cfg appConfig, clientUUID, scopeID string) error {
 	endpoint := cfg.KeycloakURL + "/admin/realms/" + cfg.Realm + "/clients/" + clientUUID + "/optional-client-scopes/" + scopeID
-	code, _, err := doReq("PUT", endpoint, token, nil, "")
+	code, _, err := kcReq(cfg, "PUT", endpoint, nil, "")
 	if err != nil {
 		return err
 	}
@@ -491,9 +519,9 @@ func assignScopeToClient(cfg appConfig, token, clientUUID, scopeID string) error
 	return fmt.Errorf("assign scope returned HTTP %d", code)
 }
 
-func getKcClientSecret(cfg appConfig, token, clientUUID string) (string, error) {
+func getKcClientSecret(cfg appConfig, clientUUID string) (string, error) {
 	endpoint := cfg.KeycloakURL + "/admin/realms/" + cfg.Realm + "/clients/" + clientUUID + "/client-secret"
-	_, body, err := doReq("GET", endpoint, token, nil, "")
+	_, body, err := kcReq(cfg, "GET", endpoint, nil, "")
 	if err != nil {
 		return "", err
 	}
@@ -831,13 +859,13 @@ func run(cfg appConfig) error {
 	fmt.Printf("  %s✓%s  Identity service and Keycloak are reachable.\n\n", cGreen, cReset)
 
 	fmt.Printf("  %s→%s  Authenticating to Keycloak admin API...\n", cBlue, cReset)
-	kcToken, err := getAdminToken(cfg)
-	if err != nil {
+	var err error
+	if kcToken, err = getAdminToken(cfg); err != nil {
 		return err
 	}
 	fmt.Printf("  %s✓%s  Keycloak admin token acquired.\n\n", cGreen, cReset)
 
-	existingScopes, err := listKcScopes(cfg, kcToken)
+	existingScopes, err := listKcScopes(cfg)
 	if err != nil {
 		return fmt.Errorf("cannot list Keycloak client scopes: %w", err)
 	}
@@ -920,12 +948,12 @@ func run(cfg appConfig) error {
 					failed++
 					continue
 				}
-				existingUUID, findErr := findKcClient(cfg, kcToken, m.Name)
+				existingUUID, findErr := findKcClient(cfg, m.Name)
 				if findErr != nil {
 					fmt.Printf("  %s⚠%s  Cannot look up Keycloak client for deletion: %v (continuing — orphaned KC client may need manual cleanup)\n", cYellow, cReset, findErr)
 				} else if existingUUID != "" {
 					fmt.Printf("  %s→%s  Deleting Keycloak client %s...\n", cBlue, cReset, m.Name)
-					if err := deleteKcClient(cfg, kcToken, existingUUID); err != nil {
+					if err := deleteKcClient(cfg, existingUUID); err != nil {
 						// KC client deletion failure is non-fatal: the Fabric identity is already
 						// revoked. A stale KC client cannot obtain a valid token because the Fabric
 						// ledger check will deny it. Log for operator awareness.
@@ -977,7 +1005,7 @@ func run(cfg appConfig) error {
 		// Ensure all required scopes exist in Keycloak.
 		scopeIDs := make([]string, 0, len(m.Scope))
 		for _, scopeName := range m.Scope {
-			id, err := ensureKcScope(cfg, kcToken, scopeName, existingScopes)
+			id, err := ensureKcScope(cfg, scopeName, existingScopes)
 			if err != nil {
 				fmt.Printf("  %s⚠%s  Scope %q: %v\n", cYellow, cReset, scopeName, err)
 				continue
@@ -998,7 +1026,7 @@ func run(cfg appConfig) error {
 
 		// Create (or find) Keycloak client.
 		fmt.Printf("  %s→%s  Provisioning Keycloak client %q...\n", cBlue, cReset, m.Name)
-		clientUUID, isNew, err := createKcClient(cfg, kcToken, m)
+		clientUUID, isNew, err := createKcClient(cfg, m)
 		if err != nil {
 			fmt.Printf("  %s✗%s  Keycloak client error: %v\n\n", cRed, cReset, err)
 			failed++
@@ -1011,7 +1039,7 @@ func run(cfg appConfig) error {
 		}
 
 		// Add gateway-audience mapper (idempotent — 409 = already exists).
-		if err := addAudienceMapper(cfg, kcToken, clientUUID); err != nil {
+		if err := addAudienceMapper(cfg, clientUUID); err != nil {
 			fmt.Printf("  %s⚠%s  Audience mapper: %v\n", cYellow, cReset, err)
 		} else {
 			fmt.Printf("  %s✓%s  Gateway-audience mapper present.\n", cGreen, cReset)
@@ -1019,14 +1047,14 @@ func run(cfg appConfig) error {
 
 		// Assign scopes as optional client scopes.
 		for i, scopeID := range scopeIDs {
-			if err := assignScopeToClient(cfg, kcToken, clientUUID, scopeID); err != nil {
+			if err := assignScopeToClient(cfg, clientUUID, scopeID); err != nil {
 				fmt.Printf("  %s⚠%s  Assign scope %q: %v\n", cYellow, cReset, m.Scope[i], err)
 			}
 		}
 		fmt.Printf("  %s✓%s  Scopes assigned: %s\n", cGreen, cReset, strings.Join(m.Scope, ", "))
 
 		// Get client secret (never logged).
-		secret, err := getKcClientSecret(cfg, kcToken, clientUUID)
+		secret, err := getKcClientSecret(cfg, clientUUID)
 		if err != nil {
 			fmt.Printf("  %s✗%s  Cannot retrieve client secret: %v\n\n", cRed, cReset, err)
 			failed++
