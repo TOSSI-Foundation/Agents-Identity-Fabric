@@ -18,6 +18,17 @@ verified against source before any change.
   thread. This removes the `accessTokenLifespan` dependency entirely rather than
   widening the window from the deployment side.
 
+- **`docker-compose.yml`** — the gateway service now declares
+  `HLF_CACHE_TTL: "${HLF_CACHE_TTL-25s}"`. `gateway/config.go` has read this env
+  var since 2026-08-01, but compose never passed it through, so setting
+  `HLF_CACHE_TTL=0s` in the root `.env` silently left the container on the
+  compiled 25s default. That invalidates any cached-vs-uncached measurement
+  without showing it: the "uncached" run produces a file that differs from the
+  cached one, so a hash comparison still passes while both runs measured the
+  cached configuration. The startup log of the effective `hlf_cache_ttl`
+  (`gateway/main.go`) is unchanged — it is how the setting is confirmed to have
+  taken.
+
 ## 2026-08-08 — Per-tool routing, MCP bridge, tool-server spec, validate-agents
 
 - **`gateway/`** — `TOOL_ROUTES_PATH` (env, default empty): optional per-action

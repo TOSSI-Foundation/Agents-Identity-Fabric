@@ -139,6 +139,7 @@ services:
       PROVISIONER_KEY_PATH: "/app/keystore/provisioner-key.pem"
       PEER_TLS_CERT: "/app/peer-tls/ca.crt"
       OPA_BUNDLE_PATH: "/app/policy"
+      HLF_CACHE_TTL: "${HLF_CACHE_TTL-25s}"
     ports:
       - "9090:9090"
       - "9091:9091"
