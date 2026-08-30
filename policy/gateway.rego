@@ -67,6 +67,17 @@ ledger_scope_match if {
 # own deployment, the same way agents/*.yaml and tool-endpoints.yaml start
 # empty and get populated per deployment, not hardcoded here.
 #
+# PAIRED TOOL CHANGE — adding a bound has two halves and they must land
+# together. _param_within denies a bounded parameter that is ABSENT from the
+# request (see the fail-closed note below); it cannot tell "the caller omitted
+# it" from "the caller omitted it to take the tool's default". So if the tool
+# declares that parameter optional-with-a-default, adding a bound here 403s
+# every existing caller relying on that default, from the next policy reload
+# onward. The other half is making the parameter MANDATORY in the tool's own
+# input schema (its `required[]`), so callers send it explicitly. Landing the
+# bound alone breaks correct callers silently: the request is refused here and
+# never reaches the tool server that could explain why.
+#
 # server_ops_app deployment: an on-call agent may scale a service, but not to an
 # arbitrary replica count. Scope answers "may this agent scale?"; only a
 # parameter bound answers "may it scale to 500?". The tool server enforces

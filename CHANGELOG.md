@@ -29,6 +29,16 @@ verified against source before any change.
   (`gateway/main.go`) is unchanged — it is how the setting is confirmed to have
   taken.
 
+- **`policy/gateway.rego`** — documented, next to `_param_limits`, that adding a
+  parameter bound is a paired change. `_param_within` denies a bounded parameter
+  that is absent from the request and cannot distinguish "omitted" from "omitted
+  to take the tool's default", so adding a bound to a parameter the tool declares
+  optional-with-a-default 403s every existing caller from the next policy reload.
+  The other half is marking that parameter mandatory in the tool's own input
+  schema. Documentation only — no rule changed. String-valued bounds (the
+  `namespace`-allowlist case) remain unsupported; a shape for them is proposed
+  separately and deliberately not guessed at here.
+
 ## 2026-08-08 — Per-tool routing, MCP bridge, tool-server spec, validate-agents
 
 - **`gateway/`** — `TOOL_ROUTES_PATH` (env, default empty): optional per-action
