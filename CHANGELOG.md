@@ -39,6 +39,14 @@ verified against source before any change.
   `namespace`-allowlist case) remain unsupported; a shape for them is proposed
   separately and deliberately not guessed at here.
 
+- **`gateway/dpop.go`** — the DPoP rejection message said
+  `(must be ES256 or RS256)` while `isAllowedDPoPAlg` accepted all nine of
+  ES/RS/PS 256/384/512. A reviewer read the string instead of the function and
+  filed the paper as overstating the implementation; the implementation was
+  right. The accepted set is now a single `allowedDPoPAlgs` list that both the
+  check and the message read from, so they cannot drift again. The set itself is
+  unchanged — message only.
+
 ## 2026-08-08 — Per-tool routing, MCP bridge, tool-server spec, validate-agents
 
 - **`gateway/`** — `TOOL_ROUTES_PATH` (env, default empty): optional per-action

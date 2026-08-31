@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -103,7 +105,7 @@ func (d *dpopCheck) Check(r *http.Request, htm, htu string) (string, error) {
 		algStr = pubKey.Algorithm().String()
 	}
 	if !isAllowedDPoPAlg(algStr) {
-		return "", fmt.Errorf("DPoP alg %q not allowed (must be ES256 or RS256)", algStr)
+		return "", fmt.Errorf("DPoP alg %q not allowed (must be one of %s)", algStr, strings.Join(allowedDPoPAlgs, ", "))
 	}
 
 	// ── Verify signature using the embedded public key ────────────────────────
@@ -208,14 +210,13 @@ func splitCompact(s string) []string {
 	return parts
 }
 
-// isAllowedDPoPAlg returns true for algorithm identifiers that are asymmetric
-// and appropriate for DPoP per RFC 9449 §4.2.
+// allowedDPoPAlgs are the algorithm identifiers that are asymmetric and
+// appropriate for DPoP per RFC 9449 §4.2. The rejection message is built from
+// this list, so the two cannot drift apart.
+var allowedDPoPAlgs = []string{"ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
+
 func isAllowedDPoPAlg(alg string) bool {
-	switch alg {
-	case "ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512":
-		return true
-	}
-	return false
+	return slices.Contains(allowedDPoPAlgs, alg)
 }
 
 // computeJKT computes the JWK thumbprint per RFC 7638.
