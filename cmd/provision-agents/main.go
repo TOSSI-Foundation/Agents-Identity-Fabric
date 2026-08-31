@@ -289,11 +289,14 @@ func validateManifest(m *Manifest, path string) []string {
 // ─── Health check ─────────────────────────────────────────────────────────────
 
 func checkHealth(cfg appConfig) error {
-	code, _, err := doReq("GET", cfg.IdentitySvcURL+"/health", "", nil, "")
+	code, body, err := doReq("GET", cfg.IdentitySvcURL+"/health", "", nil, "")
 	if err != nil {
 		return fmt.Errorf("identity service unreachable at %s\n  Is the stack up? Run 'make up' first.", cfg.IdentitySvcURL)
 	}
 	if code != 200 {
+		if strings.Contains(string(body), "HTTP request to an HTTPS server") {
+			return fmt.Errorf("identity service at %s requires TLS, but was contacted over plain HTTP\n  Set all three of AIF_IDENTITY_CLIENT_CERT, AIF_IDENTITY_CLIENT_KEY and AIF_IDENTITY_CA\n  (see identity-service/tls/) — setting the cert alone also switches the default URL to https://localhost:8082.", cfg.IdentitySvcURL)
+		}
 		return fmt.Errorf("identity service returned HTTP %d — expected 200", code)
 	}
 

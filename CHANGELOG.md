@@ -47,6 +47,16 @@ verified against source before any change.
   check and the message read from, so they cannot drift again. The set itself is
   unchanged — message only.
 
+- **`cmd/provision-agents/`** — the preflight health check discarded the
+  identity-service response body, so contacting a TLS-only identity-service over
+  plain HTTP (which happens whenever none of `AIF_IDENTITY_CLIENT_CERT`,
+  `AIF_IDENTITY_CLIENT_KEY`, `AIF_IDENTITY_CA` is set, since `identityBaseURL()`
+  then defaults to `http://localhost:8082`) reported only
+  `identity service returned HTTP 400 — expected 200`. Go's
+  `Client sent an HTTP request to an HTTPS server` body was never shown. That
+  response is now recognised and the message names the three env vars to set.
+  Message only — the fail-closed behaviour on a partial cert triple is unchanged.
+
 ## 2026-08-08 — Per-tool routing, MCP bridge, tool-server spec, validate-agents
 
 - **`gateway/`** — `TOOL_ROUTES_PATH` (env, default empty): optional per-action
