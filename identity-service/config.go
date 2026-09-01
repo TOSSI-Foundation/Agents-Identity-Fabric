@@ -42,6 +42,18 @@ type config struct {
 	TLSKeyPath       string
 	ClientCAPath     string
 	AllowedClientCNs string // comma-separated Subject CommonName allowlist
+
+	// Per-endpoint control-plane authorization. Each is a comma-separated Subject
+	// CN allowlist. The CN pin in mtls.go answers "is this the control plane?";
+	// these answer "may this control-plane identity do THIS?". Revocation is
+	// separated from the additive operations because it is the fleet-wide kill
+	// switch: registering an agent still leaves it bounded by the ledger and the
+	// policy, revoking one withdraws authority outright.
+	//
+	// FAIL-CLOSED: setting either requires mTLS. Over plain HTTP there is no CN to
+	// authorize against, so roles + no mTLS is a startup error, never a bypass.
+	WriteCNs  string // POST /agents, POST /delegations, POST /agents/{id}/delegations
+	RevokeCNs string // POST /agents/{id}/revoke
 }
 
 func loadConfig() (*config, error) {
@@ -70,6 +82,9 @@ func loadConfig() (*config, error) {
 		TLSKeyPath:       os.Getenv("IDENTITY_TLS_KEY"),
 		ClientCAPath:     os.Getenv("IDENTITY_CLIENT_CA"),
 		AllowedClientCNs: os.Getenv("IDENTITY_ALLOWED_CLIENT_CNS"),
+
+		WriteCNs:  os.Getenv("IDENTITY_WRITE_CNS"),
+		RevokeCNs: os.Getenv("IDENTITY_REVOKE_CNS"),
 	}
 
 	// mTLS is all-or-nothing: partial material is a misconfiguration that would
@@ -82,6 +97,26 @@ func loadConfig() (*config, error) {
 	}
 	if tlsSet != 0 && tlsSet != 3 {
 		return nil, fmt.Errorf("IDENTITY_TLS_CERT, IDENTITY_TLS_KEY, and IDENTITY_CLIENT_CA must be set together (got %d of 3)", tlsSet)
+	}
+
+	// FAIL-CLOSED: per-endpoint roles are authorized against the client certificate
+	// CN, which only exists under mTLS. Starting with roles configured and no mTLS
+	// would present as "authorization is on" while every request arrived with no
+	// identity to check — the exact silent downgrade the block above refuses.
+	if (c.WriteCNs != "" || c.RevokeCNs != "") && tlsSet != 3 {
+		return nil, fmt.Errorf("IDENTITY_WRITE_CNS/IDENTITY_REVOKE_CNS require control-plane mTLS; there is no client identity to authorize over plain HTTP")
+	}
+
+	// FAIL-CLOSED: a role set to something that names no CN at all. requireCN reads
+	// an empty allowlist as "role not configured" and returns the handler unwrapped,
+	// so " " or "," would read as authorization-on to the operator and be
+	// authorization-off in the router — the worst of the three states, because it is
+	// silent. serverTLSConfig refuses the identical footgun for
+	// IDENTITY_ALLOWED_CLIENT_CNS (mtls.go); refuse it here for the same reason.
+	// Leaving a role unset is how you disable it.
+	if (c.WriteCNs != "" && len(allowedClientCNs(c.WriteCNs)) == 0) ||
+		(c.RevokeCNs != "" && len(allowedClientCNs(c.RevokeCNs)) == 0) {
+		return nil, fmt.Errorf("IDENTITY_WRITE_CNS/IDENTITY_REVOKE_CNS must name at least one Common Name when set; leave a role unset to disable it")
 	}
 
 	if c.WalletPassphrase == "" {

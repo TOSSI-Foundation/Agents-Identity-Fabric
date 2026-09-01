@@ -79,7 +79,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:         cfg.ListenAddr,
-		Handler:      newRouter(svc),
+		Handler:      newRouter(svc, cfg),
 		TLSConfig:    tlsCfg,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 60 * time.Second,

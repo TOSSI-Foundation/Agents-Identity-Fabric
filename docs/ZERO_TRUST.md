@@ -97,9 +97,9 @@ enforcement boundary.
 This system removes the assumption for the decision **inputs**:
 
 - Delegation depth is **derived on-chain** by walking to a human root, never
-  accepted from the caller (`chaincode/delegationchain/delegationchain.go:171`).
+  accepted from the caller (`chaincode/delegationchain/delegationchain.go:173`).
 - Effective scope is **recomputed** as the intersection along that chain on every
-  verification (`:352`), not read from a token.
+  verification (`:366`), not read from a token.
 - Revocation of any edge invalidates every delegation beneath it transitively,
   with no writes to the descendants.
 - All of it is anchored in a multi-organization ordered ledger under an

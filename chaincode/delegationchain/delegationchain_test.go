@@ -91,7 +91,7 @@ func mintChain(t *testing.T, ctx *MockTransactionContext, c *DelegationChainCont
 // ── Mint-time derivation ──────────────────────────────────────────────────────
 
 func TestRecordDelegation_Success(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	depth, err := c.RecordDelegation(ctx, "deleg-001", "human-sub-1", did("001"), 3, "action_a", issued, futureTime())
@@ -108,7 +108,7 @@ func TestRecordDelegation_Success(t *testing.T) {
 // supplies. There is no longer a depth parameter to forge — the only way to reach
 // depth 3 is to actually hold a chain three hops from a human.
 func TestRecordDelegation_DepthIsDerivedNotAsserted(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	dids := mintChain(t, ctx, c, 3, 5, "action_a")
@@ -127,7 +127,7 @@ func TestRecordDelegation_DepthIsDerivedNotAsserted(t *testing.T) {
 // its own cannot pass on authority it does not have. This is the forged-depth attack
 // in its remaining form — claim a parent that isn't real.
 func TestRecordDelegation_NoParentEdge_Rejected(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-orphan", did("ghost"), did("child"), 3, "action_a", issued, futureTime())
@@ -155,7 +155,7 @@ func TestRecordDelegation_RevokedParentCannotDelegate(t *testing.T) {
 // Because every agent has at most one parent, the delegation graph is a forest,
 // which is what makes O(1) depth derivation sound and cycles impossible.
 func TestRecordDelegation_SecondActiveEdgeRejected(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-first", "alice", did("dual"), 3, "action_a", issued, futureTime())
@@ -170,7 +170,7 @@ func TestRecordDelegation_SecondActiveEdgeRejected(t *testing.T) {
 // TestRecordDelegation_ReplacesExpiredEdge: the single-edge rule must not wedge an
 // agent forever. Once a grant lapses, re-delegation is allowed.
 func TestRecordDelegation_ReplacesExpiredEdge(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-old", "alice", did("renew"), 3, "action_a", issued, pastTime())
@@ -182,7 +182,7 @@ func TestRecordDelegation_ReplacesExpiredEdge(t *testing.T) {
 }
 
 func TestRecordDelegation_SelfDelegationRejected(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-self", did("loop"), did("loop"), 3, "action_a", issued, futureTime())
@@ -191,7 +191,7 @@ func TestRecordDelegation_SelfDelegationRejected(t *testing.T) {
 }
 
 func TestRecordDelegation_MissingFields(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "", "human", did("004"), 3, "action_a", issued, futureTime())
@@ -200,7 +200,7 @@ func TestRecordDelegation_MissingFields(t *testing.T) {
 }
 
 func TestRecordDelegation_BadExpiryRejectedAtMint(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-badexp", "human", did("badexp"), 3, "action_a", issued, "not-a-timestamp")
@@ -213,7 +213,7 @@ func TestRecordDelegation_BadExpiryRejectedAtMint(t *testing.T) {
 // TestRecordDelegation_ScopeEscalationRejected is the attenuation property enforced
 // at mint time, with the ledger — not the token — as the authority of record.
 func TestRecordDelegation_ScopeEscalationRejected(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-par", "alice", did("par"), 3, "action_a", issued, futureTime())
@@ -226,7 +226,7 @@ func TestRecordDelegation_ScopeEscalationRejected(t *testing.T) {
 }
 
 func TestRecordDelegation_ScopeNarrowingAllowed(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-wide", "alice", did("wide"), 3, "action_a action_b", issued, futureTime())
@@ -240,7 +240,7 @@ func TestRecordDelegation_ScopeNarrowingAllowed(t *testing.T) {
 // TestGetChainInfo_EffectiveScopeIsIntersection: attenuation is re-derived at verify
 // time, not just checked once at mint. The gateway gets the ledger's answer.
 func TestGetChainInfo_EffectiveScopeIsIntersection(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-i1", "alice", did("i1"), 3, "a b c", issued, futureTime())
@@ -248,6 +248,10 @@ func TestGetChainInfo_EffectiveScopeIsIntersection(t *testing.T) {
 	_, err = c.RecordDelegation(ctx, "deleg-i2", did("i1"), did("i2"), 3, "a b", issued, futureTime())
 	require.NoError(t, err)
 
+	// Reads stay open to every org on the channel; only writes are MSP-gated.
+	// Seeding above had to be SecurityOrgMSP, so flip here rather than let the
+	// property go unencoded — a read from a non-security org is the point.
+	ctx.identity.mspID = "AuditOrgMSP"
 	info, err := c.GetChainInfo(ctx, did("i2"), 3)
 	require.NoError(t, err)
 	require.True(t, info.Valid)
@@ -260,7 +264,7 @@ func TestGetChainInfo_EffectiveScopeIsIntersection(t *testing.T) {
 // than its parent was issued under is given the parent's, not its own. Same class of
 // escalation as scope, and just as important to refuse.
 func TestRecordDelegation_ChildCannotRaiseCeiling(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-ceil1", "alice", did("ceil1"), 2, "x", issued, futureTime())
@@ -285,7 +289,7 @@ func TestRecordDelegation_ChildCannotRaiseCeiling(t *testing.T) {
 // ── Verify-time chain resolution ──────────────────────────────────────────────
 
 func TestValidateChain_Valid(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-v1", "human-sub", did("valid"), 3, "action_a", issued, futureTime())
@@ -297,7 +301,7 @@ func TestValidateChain_Valid(t *testing.T) {
 }
 
 func TestValidateChain_Expired(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-exp", "human-sub", did("expired"), 3, "action_a", issued, pastTime())
@@ -312,7 +316,7 @@ func TestValidateChain_Expired(t *testing.T) {
 // Previously this test asserted depth 5 directly, which is the bug it was meant
 // to guard — the depth now has to be real.
 func TestValidateChain_TooDeep(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	dids := mintChain(t, ctx, c, 4, 10, "action_a")
@@ -357,7 +361,7 @@ func TestRevokeDelegation_IsTransitive(t *testing.T) {
 // TestGetChainInfo_ExpiryIsEarliestInChain: a child cannot outlive the grant it
 // descends from, so the chain's effective expiry is its earliest member's.
 func TestGetChainInfo_ExpiryIsEarliestInChain(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	soon := time.Now().UTC().Add(1 * time.Hour).Format(time.RFC3339)
@@ -377,7 +381,7 @@ func TestGetChainInfo_ExpiryIsEarliestInChain(t *testing.T) {
 // TestGetChainInfo_ExpiredAncestorInvalidatesChild: same property, enforced rather
 // than merely reported.
 func TestGetChainInfo_ExpiredAncestorInvalidatesChild(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	// Mint the parent with a live expiry so the child can be created, then overwrite
@@ -406,7 +410,7 @@ func TestGetChainInfo_ExpiredAncestorInvalidatesChild(t *testing.T) {
 // of a lexicographic string comparison. A future expiry expressed with a numeric
 // timezone offset (e.g. +05:30, not "Z") must be recognised as in-window.
 func TestValidateChain_TimezoneOffsetExpiry(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	ist := time.FixedZone("IST", 5*3600+30*60) // +05:30
@@ -431,7 +435,7 @@ func TestValidateChain_TimezoneOffsetExpiry(t *testing.T) {
 // the READ path is independently fail-closed. Belt and braces on purpose — the two
 // guards protect against different failures (bad caller vs. corrupted/legacy state).
 func TestValidateChain_UnparseableExpiry_FailClosed(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	edge := DelegationEdge{
@@ -452,7 +456,7 @@ func TestValidateChain_UnparseableExpiry_FailClosed(t *testing.T) {
 }
 
 func TestGetChainInfo_ReturnsRealDepthAndExpiry(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	exp := futureTime()
@@ -468,7 +472,7 @@ func TestGetChainInfo_ReturnsRealDepthAndExpiry(t *testing.T) {
 }
 
 func TestGetChainInfo_AtMaxDepthValid(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	dids := mintChain(t, ctx, c, 3, 3, "action_a")
@@ -480,7 +484,7 @@ func TestGetChainInfo_AtMaxDepthValid(t *testing.T) {
 }
 
 func TestGetChainInfo_OverMaxDepthInvalid(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	dids := mintChain(t, ctx, c, 4, 10, "action_a")
@@ -492,7 +496,7 @@ func TestGetChainInfo_OverMaxDepthInvalid(t *testing.T) {
 }
 
 func TestGetChainInfo_NoDelegation(t *testing.T) {
-	ctx := newMockCtx("AnyOrgMSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	info, err := c.GetChainInfo(ctx, did("nobody"), 3)
@@ -502,15 +506,51 @@ func TestGetChainInfo_NoDelegation(t *testing.T) {
 	assert.Empty(t, info.Scope)
 }
 
+// ── Mint authorization ────────────────────────────────────────────────────────
+
+// TestRecordDelegation_NonSecurityOrgRejected: minting a root delegation edge is
+// gated on the caller's MSP, matching RevokeDelegation and the three entry points
+// in agentregistry and revocationmgr.
+func TestRecordDelegation_NonSecurityOrgRejected(t *testing.T) {
+	for _, msp := range []string{"BusinessOrgMSP", "AuditOrgMSP", ""} {
+		ctx := newMockCtx(msp)
+		c := &DelegationChainContract{}
+		_, err := c.RecordDelegation(ctx, "d-"+msp, "alice@corp", did("A"), 3,
+			"read_invoices", issued, futureTime())
+		require.Error(t, err, "MSP %q must not be able to mint a root delegation edge", msp)
+		assert.Contains(t, err.Error(), "only SecurityOrgMSP")
+	}
+}
+
+// TestGetChainInfo_ReadableByAnyOrg: reads stay open to every organization on the
+// channel; only writes are MSP-gated. The gateway queries as SecurityOrgMSP, but an
+// auditor peer must be able to resolve the same chain.
+func TestGetChainInfo_ReadableByAnyOrg(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	c := &DelegationChainContract{}
+	_, err := c.RecordDelegation(ctx, "d-read", "alice@corp", did("R"), 3,
+		"read_invoices", issued, futureTime())
+	require.NoError(t, err)
+
+	ctx.identity.mspID = "AuditOrgMSP"
+	info, err := c.GetChainInfo(ctx, did("R"), 3)
+	require.NoError(t, err)
+	assert.True(t, info.Valid)
+	assert.ElementsMatch(t, []string{"read_invoices"}, info.Scope)
+}
+
 // ── Revocation authorization ──────────────────────────────────────────────────
 
 func TestRevokeDelegation_RequiresSecurityOrg(t *testing.T) {
-	ctx := newMockCtx("Org1MSP")
+	ctx := newMockCtx("SecurityOrgMSP")
 	c := &DelegationChainContract{}
 
 	_, err := c.RecordDelegation(ctx, "deleg-auth", "human", did("auth"), 3, "x", issued, futureTime())
 	require.NoError(t, err)
 
+	// Seeding needs SecurityOrgMSP now that RecordDelegation is gated too; the
+	// property under test is the REVOKE refusal, so switch identity here.
+	ctx.identity.mspID = "Org1MSP"
 	err = c.RevokeDelegation(ctx, "deleg-auth", "trying it on")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "only SecurityOrgMSP")

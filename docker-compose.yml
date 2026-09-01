@@ -82,6 +82,16 @@ services:
       IDENTITY_TLS_KEY: "/app/tls/server.key"
       IDENTITY_CLIENT_CA: "/app/tls/client-ca.crt"
       IDENTITY_ALLOWED_CLIENT_CNS: "system-provisioner"
+      # Per-endpoint control-plane authorization. The allowlist above answers "is
+      # this the control plane?"; these answer "may this control-plane identity do
+      # THIS?". Both roles are granted to system-provisioner here, so this
+      # deployment behaves exactly as before — but separating register from revoke
+      # is now a one-line change plus a second enrolled CN, not a code change.
+      # Leaving either unset leaves that role ungated: requireCN returns the
+      # handler unwrapped on an empty allowlist, so an upgrade cannot 403 an
+      # existing deployment that has not opted in.
+      IDENTITY_WRITE_CNS: "system-provisioner"
+      IDENTITY_REVOKE_CNS: "system-provisioner"
     # No host port: identity-service is an internal control plane, reachable only
     # by the gateway/provisioning tools over app_net. To reach it from the host
     # for operations, uncomment a LOOPBACK-ONLY binding (never 0.0.0.0):

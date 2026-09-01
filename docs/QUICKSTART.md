@@ -312,11 +312,11 @@ This launches a 4-phase TUI:
 | File | Contents |
 |------|---------|
 | `agent.crt` | X.509 certificate (used for mTLS) |
-| `agent.key` | EC private key — issued once, never stored by the service |
+| `agent.key` | EC private key — returned once by the API; the service *also* keeps a copy, encrypted at rest in its age-scrypt wallet |
 | `agent.env` | Credential bundle read by the SDK: `AGENT_CLIENT_ID`, `AGENT_CLIENT_SECRET`, `KEYCLOAK_TOKEN_URL`, `AGENT_DID`, `AGENT_SCOPE`, `AGENT_CERT_PATH`, `AGENT_KEY_PATH`, `GATEWAY_URL` |
 | `agent.json` | Full record — DID, scope, owner, delegation ID, expiry timestamp |
 
-> **Security:** The private key is returned once and never stored by the identity service. In production, move it to a secrets manager (Vault, AWS Secrets Manager, 1Password Secrets Automation) — not in the repo or a temp file.
+> **Security:** The private key is returned once in the API response, and the identity service *also* retains it, encrypted at rest with age-scrypt under `WALLET_PASSPHRASE` (`identity-service/wallet.go`). That wallet is dev-grade key custody, not an HSM. In production, move the caller's copy to a secrets manager (Vault, AWS Secrets Manager, 1Password Secrets Automation) — not in the repo or a temp file — and back the service's wallet with a KMS or HSM.
 
 ### Rotate credentials
 

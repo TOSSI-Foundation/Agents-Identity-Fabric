@@ -67,12 +67,18 @@ passes on request, with claims of the attacker's choosing.
 chaincode function accepts: `RegisterAgent` and `UpdateAgentStatus`
 (`chaincode/agentregistry/agentregistry.go:50-52,124-126`), `RevokeAgent` and
 `RevokeDelegation` on RevocationMgr
-(`chaincode/revocationmgr/revocationmgr.go:37-39,84-86`), and
-`RevokeDelegation` on DelegationChain
-(`chaincode/delegationchain/delegationchain.go:296-298`). Whoever holds this
-identity can register a bogus agent as `active`, un-revoke a revoked one, or
-revoke a legitimate one at will. The entire ledger's authority rests on this
-one MSP identity being held only by trusted operators.
+(`chaincode/revocationmgr/revocationmgr.go:37-39,84-86`), and both
+`RecordDelegation`
+(`chaincode/delegationchain/delegationchain.go:205-207`) and
+`RevokeDelegation`
+(`chaincode/delegationchain/delegationchain.go:310-312`) on DelegationChain.
+`RecordDelegation` was the one ungated entry point until the check was added;
+before that, any organization able to write to the channel could mint a root
+delegation edge, and the on-chain invariants constrained only what such an edge
+could *say*, never who could create one. Whoever holds this identity can
+register a bogus agent as `active`, un-revoke a revoked one, mint a delegation
+edge, or revoke a legitimate one at will. The entire ledger's authority rests on
+this one MSP identity being held only by trusted operators.
 
 **The provisioner identity the gateway uses to query the ledger.** This is
 the same SecurityOrgMSP identity above, not a separately-scoped one. As
@@ -295,8 +301,8 @@ pipeline in general.
 | Stolen bearer token without the DPoP key | Check 2 verifies the DPoP proof's signature against its embedded JWK (`gateway/dpop.go:109-118`); Check 3 then requires that key's thumbprint to match the token's `cnf.jkt` (`gateway/jwt.go:105-113`). Holding the token alone doesn't produce a valid proof, and a proof signed with a *different* key fails the `cnf.jkt` match even if forged. |
 | Replayed DPoP proof | Check 2's `jti` uniqueness check: `gateway/dpop.go:158-166` rejects any `jti` already present in the replay cache. Scoped to a single instance — see §5. |
 | Certificate without ledger registration | Check 4 calls `agentregistry.GetAgent` (`gateway/fabric.go:230-234`); an unregistered DID returns `"agent %s not found"` (`chaincode/agentregistry/agentregistry.go:98-100`), which propagates as a Check 4 error and denies (`gateway/checker.go:196-205`). |
-| Forged delegation depth | `RecordDelegation` takes no `depth` parameter at all — depth is the *return value*, derived from the parent edge or rooted at 1 for a human (`chaincode/delegationchain/delegationchain.go:171,220-247`). `DelegationEdge.Depth` is documented as "DERIVED on-chain. Never accepted from the caller." (`delegationchain.go:35`). The gateway forwards only what `GetChainInfo` recomputes on every call (`gateway/fabric.go:290-296`), never a client-supplied number. |
-| Scope escalation via sub-delegation | Enforced twice: at mint, `isSubset(scopeTokens, parent.Scope)` rejects a child requesting more than its parent holds (`delegationchain.go:233-236`); at verify time, `resolveChain` re-intersects scope down the whole chain on every call (`delegationchain.go:390`), so a parent's later narrowing is inherited immediately. OPA's `ledger_scope_match` rule then requires the ledger-derived scope independently of the token's own `scope` claim, with no absent-field bypass (`policy/gateway.rego:45-48`). |
+| Forged delegation depth | `RecordDelegation` takes no `depth` parameter at all — depth is the *return value*, derived from the parent edge or rooted at 1 for a human (`chaincode/delegationchain/delegationchain.go:173,234-261`). `DelegationEdge.Depth` is documented as "DERIVED on-chain. Never accepted from the caller." (`delegationchain.go:35`). The gateway forwards only what `GetChainInfo` recomputes on every call (`gateway/fabric.go:290-296`), never a client-supplied number. |
+| Scope escalation via sub-delegation | Enforced twice: at mint, `isSubset(scopeTokens, parent.Scope)` rejects a child requesting more than its parent holds (`delegationchain.go:247-250`); at verify time, `resolveChain` re-intersects scope down the whole chain on every call (`delegationchain.go:404`), so a parent's later narrowing is inherited immediately. OPA's `ledger_scope_match` rule then requires the ledger-derived scope independently of the token's own `scope` claim, with no absent-field bypass (`policy/gateway.rego:45-48`). |
 | Revoked agent still holding a valid (unexpired, active) token | Check 4 queries `RevocationMgr.CheckRevocationStatus` independently of `agentregistry`'s status field (`gateway/fabric.go:245-269`) — this runs *after* Check 3's introspection already said the token is active. A still-active token cannot get past a `RevocationMgr` revocation. |
 | The partial-write race between RevocationMgr and agentregistry | Documented and handled at `gateway/fabric.go:245-250`: `RevokeAgent` commits to RevocationMgr first, then `UpdateAgentStatus` flips `agentregistry` to `"revoked"` second; if that second write fails, `agentregistry` still reads `"active"`. Check 4 queries RevocationMgr regardless of what `agentregistry` says (`fabric.go:251-269`), so the authoritative source wins even mid-race. |
 | Inbound `X-Agent-DID` (and sibling header) spoofing | `gateway/checker.go:258-263` explicitly `Del`s all five trust headers from the inbound request before `checker.go:272-276` sets them from verified pipeline state only. See §2 for the full explanation of why the `Del` exists even though `Set` would already overwrite. |
@@ -312,13 +318,15 @@ that doesn't have one of these.
 identity-service is the most privileged component in the system: its
 `POST /agents`, `POST /agents/{id}/revoke`, and `POST /delegations` endpoints
 mint agent identities, record delegation edges, and revoke any agent
-(`identity-service/handler.go`). The application handlers perform **no caller
-authentication** — they validate request *shape*, not the *identity* of the
-caller. Anything that can open a connection to the listener and pass the CN
-check can therefore provision or revoke at will; unauthenticated write access
-here is a fleet-wide compromise-and-DoS primitive.
+(`identity-service/handler.go`). The application handlers validate request
+*shape*; the caller's *identity* is established at the transport by the CN pin
+and checked per endpoint by the role allowlists — controls 2 and 3 below.
+Neither is on unless configured — the shipped compose configures both — and
+without them anything that can open a connection to the listener can provision
+or revoke at will; unauthenticated write access here is a fleet-wide
+compromise-and-DoS primitive.
 
-Two controls bound this, and a deployment must keep both:
+Three controls bound this, and a deployment must keep all three:
 
 1. **No host exposure.** `docker-compose.yml` publishes no host port for
    identity-service (`expose: 8082` only); it is reachable solely on `app_net`
@@ -333,13 +341,32 @@ Two controls bound this, and a deployment must keep both:
    fail-closed: partial TLS material, or mTLS enabled with an empty allowlist,
    is a fatal startup error, and the service logs a loud warning if it starts
    over plain HTTP.
+3. **Per-endpoint authorization over the client certificate CN.**
+   `IDENTITY_WRITE_CNS` gates `POST /agents`, `POST /delegations` and
+   `POST /agents/{id}/delegations`; `IDENTITY_REVOKE_CNS` gates
+   `POST /agents/{id}/revoke` (`identity-service/handler.go`, `requireCN`).
+   Control 2 answers *is this the control plane?*; this one answers *may this
+   control-plane identity do THIS?*. Revocation is separated from the additive
+   operations because it is the fleet-wide kill switch: registering an agent
+   leaves it bounded by the ledger and the policy, revoking one withdraws
+   authority outright. Fail-closed in the same shape as control 2 — setting
+   either variable without control-plane mTLS is a fatal startup error
+   (`identity-service/config.go`), because over plain HTTP there is no client
+   identity to authorize against and "roles configured" would otherwise mean
+   "every request arrives anonymous". An *unset* variable leaves that role
+   ungated, which is the pre-fix behaviour and why the shipped compose sets
+   both: an upgrade must not 403 a deployment that has not opted in.
 
-**Residual gap:** the CN pin is transport-level, not per-endpoint
-authorization — any caller holding an allowlisted cert can call *every* write
-endpoint, and there is no notion of "this caller may register but not revoke."
-On a compromise of the provisioner cert, or if mTLS is left disabled on a
-shared network, the primitive above is fully available. Per-caller
-authorization and separately-enrolled tooling identities are future work.
+**Residual gap:** the shipped compose grants both roles to the same identity
+(`system-provisioner`), so in the deployment as shipped one certificate still
+reaches every write endpoint. That is now a *configuration* choice rather than
+a property of the code — separating register from revoke is a one-line compose
+change plus a second enrolled CN, with no code change — but it is not separated
+here, and the sentence "there is no caller that may register without also being
+able to revoke" is still true of this deployment. On a compromise of the
+provisioner cert, or if mTLS is left disabled on a shared network, the primitive
+above is fully available. Separately-enrolled tooling identities remain future
+work.
 
 **Direct-to-MCP bypass if the network assumption in §3 is violated.** As of
 the 2026-08-04 gateway→MCP mTLS fix and the current `docker-compose.yml`

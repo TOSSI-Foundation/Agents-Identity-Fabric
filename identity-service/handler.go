@@ -14,19 +14,55 @@ import (
 // Every business endpoint is wrapped with withMetrics for request-duration
 // and status-code observability; /metrics and /health are not (nothing
 // useful to measure about measuring, and health checks should stay cheap).
-func newRouter(svc *Service) http.Handler {
+//
+// The four write endpoints additionally pass through requireCN on the caller's
+// client-certificate Subject CN — the three additive ones under cfg.WriteCNs, the
+// revoke under cfg.RevokeCNs. Whether that actually gates anything is a deployment
+// choice: an unconfigured role is an empty allowlist, and requireCN returns the
+// handler unwrapped for one. The shipped docker-compose.yml configures both.
+// The reads never pass through it — GET /agents/{id} exposes no authority, and
+// /health and /metrics have to stay reachable by the orchestrator.
+func newRouter(svc *Service, cfg *config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.Handle("GET /metrics", promhttp.Handler())
-	mux.HandleFunc("POST /agents", withMetrics("/agents", handleCreateAgent(svc)))
+	mux.HandleFunc("POST /agents", withMetrics("/agents", requireCN(cfg.WriteCNs, handleCreateAgent(svc))))
 	mux.HandleFunc("GET /agents/{id}", withMetrics("/agents/{id}", handleGetAgent(svc)))
-	mux.HandleFunc("POST /agents/{id}/delegations", withMetrics("/agents/{id}/delegations", handleRecordDelegation(svc)))
-	mux.HandleFunc("POST /delegations", withMetrics("/delegations", handleFlatDelegation(svc)))
-	mux.HandleFunc("POST /agents/{id}/revoke", withMetrics("/agents/{id}/revoke", handleRevokeAgent(svc)))
+	mux.HandleFunc("POST /agents/{id}/delegations", withMetrics("/agents/{id}/delegations", requireCN(cfg.WriteCNs, handleRecordDelegation(svc))))
+	mux.HandleFunc("POST /delegations", withMetrics("/delegations", requireCN(cfg.WriteCNs, handleFlatDelegation(svc))))
+	mux.HandleFunc("POST /agents/{id}/revoke", withMetrics("/agents/{id}/revoke", requireCN(cfg.RevokeCNs, handleRevokeAgent(svc))))
 	return mux
+}
+
+// requireCN admits a request only when its client certificate's Subject CN is in
+// allowed. An empty allowlist means the operator did not configure this role, so
+// the transport-level CN pin in mtls.go is the whole authorization — which is the
+// pre-existing behaviour and what §5.3 describes as still open.
+//
+// FAIL-CLOSED: a configured role with no client certificate is refused. Config
+// validation already guarantees roles imply mTLS, so this is unreachable in a
+// correct deployment and is here so a future config change cannot open a hole.
+func requireCN(raw string, h http.HandlerFunc) http.HandlerFunc {
+	allowed := allowedClientCNs(raw)
+	if len(allowed) == 0 {
+		return h
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+			writeErr(w, http.StatusForbidden, "client certificate required")
+			return
+		}
+		cn := r.TLS.PeerCertificates[0].Subject.CommonName
+		if _, ok := allowed[cn]; !ok {
+			slog.Warn("control-plane authorization denied", "cn", cn, "path", r.URL.Path)
+			writeErr(w, http.StatusForbidden, "not authorized for this endpoint")
+			return
+		}
+		h(w, r)
+	}
 }
 
 // POST /agents — enroll a new agent, returns cert+key exactly once.

@@ -2,7 +2,7 @@ package gateway
 
 import rego.v1
 
-# FAIL-CLOSED: default deny. Allow is only reached when all three rules pass.
+# FAIL-CLOSED: default deny. Allow is only reached when all six rules pass.
 default allow := false
 
 # Policy default for maximum delegation depth when not specified in input.

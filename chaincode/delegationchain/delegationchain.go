@@ -168,6 +168,8 @@ func activeEdgeFor(ctx contractapi.TransactionContextInterface, agentDID string,
 // An agent may hold at most one unexpired active edge. Rejecting a second edge at
 // mint time is what makes depth derivation O(1) and sound: every agent has at most
 // one parent, so the delegation graph is a forest and cannot contain a cycle.
+//
+// Only SecurityOrgMSP may record delegations, matching RevokeDelegation below.
 func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionContextInterface, id, fromIdentity, toAgentDID string, maxDepth int, scope, issuedAt, expiresAt string) (int, error) {
 	if id == "" {
 		return 0, fmt.Errorf("id must not be empty")
@@ -190,6 +192,18 @@ func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionCo
 	// FAIL-CLOSED: an agent delegating to itself would be a depth-1 cycle.
 	if fromIdentity == toAgentDID {
 		return 0, fmt.Errorf("self-delegation is not permitted: %s", toAgentDID)
+	}
+
+	// Only SecurityOrgMSP may mint a delegation edge, matching RevokeDelegation
+	// below and the three entry points in agentregistry and revocationmgr. The
+	// on-chain invariants constrain what an edge may say; this constrains who may
+	// create one at all. §5.4 of the paper is the account of why it was missing.
+	mspID, mspErr := ctx.GetClientIdentity().GetMSPID()
+	if mspErr != nil {
+		return 0, fmt.Errorf("failed to get MSP ID: %w", mspErr)
+	}
+	if mspID != "SecurityOrgMSP" {
+		return 0, fmt.Errorf("only SecurityOrgMSP may record delegations, got %s", mspID)
 	}
 
 	now, err := txTime(ctx)

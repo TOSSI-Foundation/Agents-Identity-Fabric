@@ -1,5 +1,145 @@
 # Changelog
 
+## 2026-09-03 — Close the two authorization gaps the paper names, and the docs that disagree with it
+
+The paper's §5.3 and §5.4 each name a defect in this tree and say plainly that it
+was unfixed in the system measured. §5.7 is about documentation that contradicts
+the code. This batch closes both defects and the three documentation claims,
+before the arXiv version goes out. Nothing here touches the request path, so no
+figure in §8 depends on which version was running — the argument for that is in
+each bullet.
+
+- **`chaincode/delegationchain/`** — `RecordDelegation` now requires
+  `SecurityOrgMSP`, matching `RevokeDelegation` beside it and the three entry
+  points in `agentregistry` and `revocationmgr`. It was the one ungated write on
+  the ledger: the on-chain invariants constrained what a delegation edge could
+  *say* — derived depth, monotonic scope attenuation, inherited ceiling, one
+  active edge per agent — but nothing constrained *who could mint one*, so any
+  organization able to write to the channel could create a root edge and name its
+  own scope. Splitting authorization across two enforcement surfaces is what
+  produced it: Rego is default-deny and every rule was written on purpose, while
+  Fabric chaincode access control is default-allow and each check has to be
+  remembered one function at a time. The gateway calls only `GetAgent`,
+  `CheckRevocationStatus` and `GetChainInfo`, all via `EvaluateWithContext` and never
+  `Submit` — all reads, none gated — so this cannot move a measured number.
+
+  The unit suite paid for this. 23 call sites seeded state through
+  `newMockCtx("AnyOrgMSP")`; a blanket rename to `SecurityOrgMSP` would have
+  silently deleted the suite's only evidence that *reads* stay open to every org.
+  Two tests now encode that property on purpose instead of by accident, by seeding
+  under `SecurityOrgMSP` and flipping `ctx.identity.mspID` before the read. The
+  new `TestRecordDelegation_NonSecurityOrgRejected` covers the gate itself.
+
+- **`tests/verify-chaincode.sh`** — two live assertions, because a mock stub
+  cannot tell you which layer refused a write. A `BusinessOrgMSP` invoke of
+  `RecordDelegation` must fail *with the chaincode's own error text*, and the
+  target DID must still resolve to no valid chain afterwards. Asserting only
+  "the invoke failed" would be satisfied by an endorsement-policy invalidation —
+  which is exactly the trap §5.5 of the paper documents, where an invoke returns
+  success and never commits. The new `invoke_as_business()` helper applies the
+  four `-e CORE_PEER_*` overrides the Phase A cross-peer query already used, to a
+  write instead of a query.
+
+- **`identity-service/`** — per-endpoint authorization over the client
+  certificate CN. The CN allowlist in `mtls.go` answers *is this the control
+  plane?*; the new `requireCN` in `handler.go` answers *may this control-plane
+  identity do THIS?*. Two roles, not three: `IDENTITY_WRITE_CNS` for the additive
+  endpoints and `IDENTITY_REVOKE_CNS` for the kill switch. The paper names exactly
+  one asymmetry — *"there is no caller that may register without also being able
+  to revoke"* — and two roles close exactly that. Three would be an unrequested
+  abstraction defended by prose.
+
+  No new crypto and no new identities are *required*: `VerifyPeerCertificate`
+  already proves the CN, and `r.TLS.PeerCertificates[0].Subject.CommonName` hands
+  it to any handler for free, so this is a map lookup on a value the process
+  already holds. What it buys is that separate identities become a deployment
+  choice rather than a code change. The parser is `allowedClientCNs` from
+  `mtls.go` — same package, not a second one.
+
+  **FAIL-CLOSED where it matters, and deliberately not where it does not.**
+  Setting either variable without control-plane mTLS is a fatal startup error:
+  over plain HTTP there is no client identity to authorize against, so
+  "roles configured" would otherwise mean "every request arrives anonymous". That
+  guard is the load-bearing half; the handler wrapper is the easy half. A role set
+  to something that names no CN at all (`" "`, `","`) is also a startup error: on an
+  empty allowlist `requireCN` returns the handler unwrapped, so without that second
+  guard the variable would read as authorization-on to the operator and be
+  authorization-off in the router — silently. `serverTLSConfig` refuses the identical
+  footgun for `IDENTITY_ALLOWED_CLIENT_CNS`, and it is refused here the same way.
+
+  An *unset* variable, by contrast, leaves that role ungated — the pre-existing
+  behaviour — because making it fail-closed by default would turn a security
+  improvement into an upgrade break for every deployment already running, for no
+  gain over an explicit config. Unset disables a role; empty-but-set is a mistake.
+
+- **`docker-compose.yml`** — sets both role variables to `system-provisioner`.
+  Without this the change is inert: `requireCN` returns the handler unwrapped on
+  an empty allowlist. The shipped deployment therefore behaves exactly as before,
+  and the honest claim it supports is *the control plane distinguishes write from
+  revoke, and this deployment grants both to one identity* — which is a materially
+  different sentence from *any allowlisted certificate can call every write
+  endpoint*, and separating the two is now one line here plus a second enrolled CN.
+
+  Three existing callers reach these endpoints over plain HTTP with no client
+  certificate, so they already could not work against the shipped mTLS compose and
+  now also fail the role check: `scripts/measure-revocation.sh` (bare `curl` to
+  `POST /agents/{id}/revoke`), `scripts/load-test-monitoring.py` (`POST /agents`
+  and `POST /agents/{id}/revoke` against `http://localhost:8082`), and
+  `scripts/e2e_gateway_test.go`'s `provisionAgent`, which is behind the `e2e` build
+  tag. All three are unchanged here — the failure is pre-existing and its cause is
+  the transport, not the role — but each needs the mTLS client material before it
+  will run against the shipped compose again.
+
+- **`policy/gateway.rego`** — the header comment said `allow` is reached when
+  "all three rules pass" while the rule below it conjoins six: `scope_match`,
+  `ledger_scope_match`, `params_ok`, `depth_ok`, `chain_valid`, `delegation_ok`.
+  Comment only; no rule changed, so the 201-line / 75-rule figures do not move.
+  `gateway/testdata/policy/gateway.rego` is a symlink to this file and inherits the
+  fix, which is the point of it being a symlink. The separate *"FAIL-CLOSED in
+  three ways at once"* comment further down is about the parameter bound check and
+  is correct — left alone. `docs/AUTHORING_RULES.md` already said "All six must
+  pass" and was likewise left alone.
+
+- **`README.md`, `docs/QUICKSTART.md`** — two claims that were simply untrue. The
+  DID is not in a Subject Alternative Name; no SAN is set, and `ca.go`'s `Register`
+  deliberately omits the `did` attribute from the certificate entirely. What the
+  Subject Common Name actually carries is the Fabric CA **enrollment ID**,
+  `agent-<uuid>` — `service.go` builds `did` and `enrollmentID` as separate strings
+  and passes the latter to `buildCSR`. Check 1 reconstructs the DID by swapping the
+  `agent-` prefix (`gateway/mtls.go` documents exactly this). Saying "the DID is in
+  the CN" is a near-miss worth getting right, because it is the difference between a
+  reader expecting to find the DID in the certificate and finding a derived form of
+  it. And the private
+  key is *not* "never stored by the service": `service.go` writes it to the wallet,
+  encrypted at rest with age-scrypt under `WALLET_PASSPHRASE`. The second one
+  mattered most — a reader who believed it would size their key-custody risk
+  wrongly, and the wallet is dev-grade custody, not an HSM.
+
+- **`docs/THREAT_MODEL.md`, `docs/ZERO_TRUST.md`** — the two fixes above falsified
+  four passages. §1's trusted-components list enumerated the write-gated chaincode
+  functions and omitted `RecordDelegation`. §5 said the identity-service handlers
+  perform no caller authentication, and its **Residual gap** paragraph stated
+  verbatim the thing `requireCN` closes. The residual gap is now the narrower and
+  still-true one: both roles are held by one certificate *in this deployment*, by
+  configuration rather than by the shape of the code. Line-number citations into
+  `delegationchain.go` were re-derived against the shifted file rather than left to
+  rot — this document is in the same category as the §5.7 defects above.
+
+**Deliberately not done.** Two further defects are known and stay open, on
+purpose, because both sit inside the binary that produced §8 and re-measuring was
+not on the table for this window:
+
+- The DPoP proof still carries no `ath` claim (RFC 9449 §4.2), so it binds to the
+  key through `cnf.jkt` and to the request through `htm`/`htu`, but not to the
+  token. Replay resistance rests entirely on `jti` uniqueness.
+- Audit signing on the allow path is still best-effort: a signing failure is
+  logged at ERROR and the request proceeds.
+
+Also not built, and not wanted: a shared replay store, a Redis cache, a Fabric
+event listener for cache invalidation, and a signed `X-AIF-Decision` header. The
+last of those would put verification logic in the tool server, which is precisely
+the property the paper measures the absence of.
+
 ## 2026-09-03 — Upstream defect fixes from a live integration
 
 Five defects reported against this repo after an integration on a live stack

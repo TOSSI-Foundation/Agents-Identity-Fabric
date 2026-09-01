@@ -202,3 +202,61 @@ func TestServerTLSConfig_EmptyAllowlist_FailsClosed(t *testing.T) {
 		t.Fatal("mTLS with an empty CN allowlist must be a fatal config error")
 	}
 }
+
+// TestRolesRequireMTLS: a configured role with no mTLS material is a startup error,
+// not a silently-open control plane. This is the load-bearing half of per-endpoint
+// authorization — the handler wrapper is the easy half. Over plain HTTP there is no
+// client certificate, so requireCN would have nothing to authorize against and a
+// deployment could believe roles were enforced while every request arrived
+// anonymous. Same posture as the partial-TLS check next to it in loadConfig.
+func TestRolesRequireMTLS(t *testing.T) {
+	// Cleared explicitly: loadConfig reads the ambient environment, and a developer
+	// with control-plane mTLS exported would otherwise satisfy the guard and turn
+	// this into a test that passes without asserting anything.
+	t.Setenv("IDENTITY_TLS_CERT", "")
+	t.Setenv("IDENTITY_TLS_KEY", "")
+	t.Setenv("IDENTITY_CLIENT_CA", "")
+	t.Setenv("WALLET_PASSPHRASE", "x")
+	t.Setenv("IDENTITY_REVOKE_CNS", "prov-revoke")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("roles without control-plane mTLS must fail startup")
+	}
+}
+
+// TestRolesWithMTLS_Accepted is the control for the above: the guard must refuse
+// roles-without-mTLS specifically, not roles in general. loadConfig only reads the
+// env strings — the files are opened later, by serverTLSConfig — so placeholder
+// paths are enough to exercise the branch.
+func TestRolesWithMTLS_Accepted(t *testing.T) {
+	t.Setenv("WALLET_PASSPHRASE", "x")
+	t.Setenv("IDENTITY_TLS_CERT", "/tls/server.crt")
+	t.Setenv("IDENTITY_TLS_KEY", "/tls/server.key")
+	t.Setenv("IDENTITY_CLIENT_CA", "/tls/client-ca.crt")
+	t.Setenv("IDENTITY_WRITE_CNS", "prov-write")
+	t.Setenv("IDENTITY_REVOKE_CNS", "prov-revoke")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("roles with control-plane mTLS must start: %v", err)
+	}
+	if cfg.WriteCNs != "prov-write" || cfg.RevokeCNs != "prov-revoke" {
+		t.Fatalf("role allowlists not loaded: write=%q revoke=%q", cfg.WriteCNs, cfg.RevokeCNs)
+	}
+}
+
+// TestRoleWithNoCNs_FailsClosed: a role set to a value that parses to no Common
+// Names is a startup error, not a silently ungated endpoint. requireCN reads an
+// empty allowlist as "role not configured" and passes the handler through, so
+// without this guard IDENTITY_WRITE_CNS=" " would look configured to the operator
+// and be absent in the router. Mirrors TestServerTLSConfig_EmptyAllowlist_FailsClosed.
+func TestRoleWithNoCNs_FailsClosed(t *testing.T) {
+	for _, raw := range []string{"   ", ",", " , "} {
+		t.Setenv("WALLET_PASSPHRASE", "x")
+		t.Setenv("IDENTITY_TLS_CERT", "/tls/server.crt")
+		t.Setenv("IDENTITY_TLS_KEY", "/tls/server.key")
+		t.Setenv("IDENTITY_CLIENT_CA", "/tls/client-ca.crt")
+		t.Setenv("IDENTITY_WRITE_CNS", raw)
+		if _, err := loadConfig(); err == nil {
+			t.Fatalf("IDENTITY_WRITE_CNS=%q names no CN and must fail startup", raw)
+		}
+	}
+}

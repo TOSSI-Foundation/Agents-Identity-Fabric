@@ -31,6 +31,30 @@ query() {
     -c "{\"function\":\"$fn\",\"Args\":[$args]}" 2>&1
 }
 
+# invoke_as_business <cc> <fn> <args-json-array-inner>
+# The same write as invoke(), submitted under BusinessOrg's admin identity via the
+# -e CORE_PEER_* override pattern used for the cross-peer query in Phase A. The CLI
+# container is SecurityOrg by default, so without these four overrides there is no
+# way to prove a write is refused for the RIGHT reason: the endorsement policy also
+# refuses single-org writes (§5.5 of the paper), and both look like a failed invoke
+# from the outside. The MSP check fires inside the chaincode, so the error text is
+# what distinguishes them.
+invoke_as_business() {
+  local cc=$1 fn=$2 args=$3
+  docker exec \
+    -e CORE_PEER_LOCALMSPID=BusinessOrgMSP \
+    -e CORE_PEER_ADDRESS=peer0.businessorg.example.com:9051 \
+    -e CORE_PEER_TLS_ROOTCERT_FILE=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/tls/ca.crt \
+    -e CORE_PEER_MSPCONFIGPATH=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/businessorg.example.com/users/Admin@businessorg.example.com/msp \
+    cli peer chaincode invoke \
+    -o orderer.example.com:7050 --tls \
+    --cafile /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem \
+    -C "$CH" -n "$cc" -c "{\"function\":\"$fn\",\"Args\":[$args]}" \
+    --peerAddresses peer0.securityorg.example.com:7051 --tlsRootCertFiles /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls/ca.crt \
+    --peerAddresses peer0.businessorg.example.com:9051 --tlsRootCertFiles /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/tls/ca.crt \
+    --waitForEvent 2>&1
+}
+
 FUT=$(date -u -d '+24 hours' +%Y-%m-%dT%H:%M:%SZ)
 ISS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 R=$RANDOM
@@ -82,6 +106,23 @@ after=$(query delegationchain ValidateChain "\"did:fabric:agent:B$R\",\"5\"")
 if [[ "$before" == *true* && "$after" == *false* ]]; then
   ok "revoking the PARENT edge invalidates the child (transitive)"
 else bad "child must die when parent edge is revoked" "before=$before after=$after"; fi
+
+echo "── Phase B: mint authorization ──────────────────────────────────────"
+
+# RecordDelegation is MSP-gated like every other write. Until this check existed,
+# any organization that could write to the channel could mint a root delegation
+# edge — the on-chain invariants constrained what an edge could SAY but not who
+# could create one. Asserting on the error text, not just on failure, is what
+# separates the chaincode's refusal from an endorsement-policy invalidation.
+out=$(invoke_as_business delegationchain RecordDelegation "\"d-msp-$R\",\"mallory@corp\",\"did:fabric:agent:MSP$R\",\"3\",\"read_invoices\",\"$ISS\",\"$FUT\"")
+if grep -q "only SecurityOrgMSP" <<<"$out"; then ok "BusinessOrg cannot mint a delegation edge"
+else bad "RecordDelegation must refuse a non-SecurityOrgMSP caller" "$(head -c 200 <<<"$out")"; fi
+
+# And the refusal left nothing behind. A write that errors in the chaincode never
+# reaches the ledger, so the target DID must still resolve to no valid chain.
+info=$(query delegationchain GetChainInfo "\"did:fabric:agent:MSP$R\",\"5\"")
+if grep -q '"valid":false' <<<"$info"; then ok "the refused mint wrote no state"
+else bad "a refused mint must not commit an edge" "$info"; fi
 
 echo "── Phase A: determinism across endorsers ────────────────────────────"
 # The real test of GetTxTimestamp(): query the SAME state from two different
