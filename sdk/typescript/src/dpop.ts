@@ -6,7 +6,10 @@
  * to the Go reference implementation and to `sdk/python/aif_client/dpop.py`:
  *
  * - JOSE header: {"typ":"dpop+jwt","alg":"ES256","jwk":{EC P-256 public key}}
- * - Payload:     {"jti","htm","htu","iat"} (RFC 9449 s4.2)
+ * - Payload:     {"jti","htm","htu","iat"} (RFC 9449 s4.2), plus "ath" --
+ *   base64url(SHA-256(access token)) -- on every gateway call, so the proof is
+ *   bound to the token it accompanies and not only to the key. Omitted at the
+ *   token endpoint, where no access token exists yet.
  * - Signature:   ES256 = ECDSA/P-256/SHA-256, encoded as raw r||s (64 bytes),
  *   base64url without padding (RFC 7518 s3.4) -- not DER. Node's
  *   `dsaEncoding: "ieee-p1363"` produces exactly this; no manual DER
@@ -75,15 +78,22 @@ export class DPoPKey {
    *   fragment (RFC 9449 s4.2). Must equal what the gateway reconstructs,
    *   or the check fails.
    * @param iat Override issued-at (epoch seconds); for tests only.
+   * @param accessToken The bearer this proof accompanies. Adds "ath"
+   *   (RFC 9449 s4.2). Leave undefined at the token endpoint.
    */
-  proof(htm: string, htu: string, iat?: number): string {
+  proof(htm: string, htu: string, iat?: number, accessToken?: string): string {
     const header = { typ: "dpop+jwt", alg: "ES256", jwk: this.jwk };
-    const payload = {
+    const payload: Record<string, string | number> = {
       jti: b64url(randomBytes(16)),
       htm: htm.toUpperCase(),
       htu,
       iat: iat ?? Math.floor(Date.now() / 1000),
     };
+    if (accessToken !== undefined) {
+      // RFC 9449 s4.2: base64url(SHA-256(ASCII(access token))), no padding.
+      // Omitted at the token endpoint -- there is no access token yet.
+      payload.ath = b64url(createHash("sha256").update(accessToken, "ascii").digest());
+    }
 
     const signingInput =
       b64url(Buffer.from(JSON.stringify(header))) + "." + b64url(Buffer.from(JSON.stringify(payload)));

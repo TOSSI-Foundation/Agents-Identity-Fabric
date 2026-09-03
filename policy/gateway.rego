@@ -83,7 +83,20 @@ ledger_scope_match if {
 # parameter bound answers "may it scale to 500?". The tool server enforces
 # 1..20 itself as defence in depth; this is the tighter policy ceiling, applied
 # before the request ever reaches it.
+# UNMS deployment: an agent scoped to read pod logs may read a TAIL, not the whole
+# log history of a production pod. Scope answers "may this agent read logs?"; only a
+# parameter bound answers "may it pull ten million lines out of a live pod?" — the
+# same shape as the scale_service entry below it, on a real UNMS action.
+#
+# This bound is only safe because k8s.get_pod_logs declares tailLines in its
+# required[] (toolServer.ts). _param_within DENIES an absent bounded parameter, so a
+# bound on an optional-with-a-default parameter would 403 every caller that relied
+# on the default. The two changes are a pair and must never be split.
+#
+# The portal's own log viewer caps at 5000 and does not pass through here; agents
+# get the tighter ceiling because they act without a human reading the result.
 _param_limits := {
+    "k8s.get_pod_logs": {"tailLines": {"min": 1, "max": 2000}},
     "scale_service": {"replicas": {"min": 1, "max": 8}},
 }
 

@@ -298,8 +298,8 @@ pipeline in general.
 
 | Threat | Addressed by |
 |---|---|
-| Stolen bearer token without the DPoP key | Check 2 verifies the DPoP proof's signature against its embedded JWK (`gateway/dpop.go:109-118`); Check 3 then requires that key's thumbprint to match the token's `cnf.jkt` (`gateway/jwt.go:105-113`). Holding the token alone doesn't produce a valid proof, and a proof signed with a *different* key fails the `cnf.jkt` match even if forged. |
-| Replayed DPoP proof | Check 2's `jti` uniqueness check: `gateway/dpop.go:158-166` rejects any `jti` already present in the replay cache. Scoped to a single instance — see §5. |
+| Stolen bearer token without the DPoP key | Check 2 verifies the DPoP proof's signature against its embedded JWK (`gateway/dpop.go:111-120`); Check 3 then requires that key's thumbprint to match the token's `cnf.jkt` (`gateway/jwt.go:105-113`). Holding the token alone doesn't produce a valid proof, and a proof signed with a *different* key fails the `cnf.jkt` match even if forged. Check 2 also requires the proof's `ath` claim to equal the SHA-256 of the presented token (`gateway/dpop.go:172-196`, RFC 9449 §4.2), so a captured proof cannot be re-presented with a *different* token bound to the same key — the case `cnf.jkt` alone cannot catch. |
+| Replayed DPoP proof | Check 2's `jti` uniqueness check: `gateway/dpop.go:160-168` rejects any `jti` already present in the replay cache. Scoped to a single instance — see §5. |
 | Certificate without ledger registration | Check 4 calls `agentregistry.GetAgent` (`gateway/fabric.go:230-234`); an unregistered DID returns `"agent %s not found"` (`chaincode/agentregistry/agentregistry.go:98-100`), which propagates as a Check 4 error and denies (`gateway/checker.go:196-205`). |
 | Forged delegation depth | `RecordDelegation` takes no `depth` parameter at all — depth is the *return value*, derived from the parent edge or rooted at 1 for a human (`chaincode/delegationchain/delegationchain.go:173,234-261`). `DelegationEdge.Depth` is documented as "DERIVED on-chain. Never accepted from the caller." (`delegationchain.go:35`). The gateway forwards only what `GetChainInfo` recomputes on every call (`gateway/fabric.go:290-296`), never a client-supplied number. |
 | Scope escalation via sub-delegation | Enforced twice: at mint, `isSubset(scopeTokens, parent.Scope)` rejects a child requesting more than its parent holds (`delegationchain.go:247-250`); at verify time, `resolveChain` re-intersects scope down the whole chain on every call (`delegationchain.go:404`), so a parent's later narrowing is inherited immediately. OPA's `ledger_scope_match` rule then requires the ledger-derived scope independently of the token's own `scope` claim, with no absent-field bypass (`policy/gateway.rego:45-48`). |
@@ -384,7 +384,7 @@ the port skips every one of the 5 checks.
 in-memory `sync.Map`, scoped to a single process:
 
 ```go
-// gateway/dpop.go:244-247
+// gateway/dpop.go:273-276
 type jtiCache struct {
     m   sync.Map
     ttl time.Duration

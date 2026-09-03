@@ -49,7 +49,16 @@ AGENTS_DIR="${ROOT}/agents"
 AGENTS_LABEL="agents/ (your manifests)"
 
 PROVISIONED_DIR="${ROOT}/agents/provisioned"
+# identity-service ships behind control-plane mTLS (docker-compose.yml). When the
+# client material gen-secrets.sh wrote is present, the preflight must speak HTTPS
+# with that client cert, exactly as the provisioner below does -- a plain-HTTP
+# probe against the mTLS listener returns 400 and reads as "not healthy".
 IDENTITY_URL="http://localhost:8082"
+ID_CURL=()
+if [ -f "${ROOT}/identity-service/tls/client.crt" ] && [ -f "${ROOT}/identity-service/tls/client.key" ] && [ -f "${ROOT}/identity-service/tls/client-ca.crt" ]; then
+  IDENTITY_URL="https://localhost:8082"
+  ID_CURL=(--cacert "${ROOT}/identity-service/tls/client-ca.crt" --cert "${ROOT}/identity-service/tls/client.crt" --key "${ROOT}/identity-service/tls/client.key")
+fi
 KEYCLOAK_URL="http://localhost:8080"
 # Keycloak 17+ serves /health/* on the separate management port, not the app
 # port — 8080/health/ready returns 404 even when the server is fully up. Same
@@ -132,7 +141,7 @@ preflight() {
   # identity-service
   info "Checking identity-service at ${IDENTITY_URL}/health ..."
   local http_code
-  http_code=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 5 \
+  http_code=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 5 "${ID_CURL[@]}" \
     "${IDENTITY_URL}/health" 2>/dev/null) || true
   if [ "${http_code}" != "200" ]; then
     fail "Identity service is not healthy at ${IDENTITY_URL}/health (got HTTP ${http_code:-000}).

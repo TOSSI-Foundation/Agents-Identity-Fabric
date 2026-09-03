@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"crypto"
-	_ "crypto/sha256" // registers crypto.SHA256 hash function
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -51,6 +51,8 @@ func newDPoPChecker(maxAge time.Duration) *dpopCheck {
 //   - htu matches the HTTP target URI (no query string)
 //   - iat within maxAge of now (replay window)
 //   - jti not seen before in this window (replay protection)
+//   - ath equals base64url(SHA-256(access token)): the proof is bound to the
+//     token it accompanies, not only to the key and the request (RFC 9449 §4.2)
 //
 // Returns jkt (base64url-encoded SHA-256 JWK thumbprint per RFC 7638) on success.
 //
@@ -167,6 +169,32 @@ func (d *dpopCheck) Check(r *http.Request, htm, htu string) (string, error) {
 		return "", fmt.Errorf("DPoP jti %q already seen (replay attack)", jtiVal)
 	}
 
+	// ── Verify ath (access-token hash), RFC 9449 §4.2 ─────────────────────────
+	// cnf.jkt binds the TOKEN to a key. ath binds this PROOF to that token. Both
+	// are needed: without ath, a proof minted for one token is usable with any
+	// other token bound to the same key.
+	//
+	// The token hashed here is read from the same request with the same helper
+	// check 3 uses to introspect it (extractBearer), so the value verified and
+	// the value introspected cannot diverge.
+	//
+	// FAIL-CLOSED: no bearer, no ath, or a mismatch is a deny. A request with no
+	// access token was already going to be refused at check 3; refusing it here is
+	// RFC-correct and one check earlier.
+	accessToken := extractBearer(r)
+	if accessToken == "" {
+		return "", fmt.Errorf("DPoP proof presented without an access token")
+	}
+	athClaim, _ := token.Get("ath")
+	athVal, _ := athClaim.(string)
+	if athVal == "" {
+		return "", fmt.Errorf("DPoP missing ath claim")
+	}
+	sum := sha256.Sum256([]byte(accessToken))
+	if want := base64.RawURLEncoding.EncodeToString(sum[:]); athVal != want {
+		return "", fmt.Errorf("DPoP ath does not match the presented access token")
+	}
+
 	// ── Compute JWK thumbprint (RFC 7638) → jkt ───────────────────────────────
 	jkt, err := computeJKT(pubKey)
 	if err != nil {
@@ -223,8 +251,8 @@ func isAllowedDPoPAlg(alg string) bool {
 // The thumbprint is SHA-256 over the canonical JSON of the JWK's required members.
 // Returns base64url-encoded result (matches Keycloak's cnf.jkt format).
 //
-// jwk.Key.Thumbprint takes a crypto.Hash; crypto.SHA256 must be registered via
-// the blank import of "crypto/sha256" above.
+// jwk.Key.Thumbprint takes a crypto.Hash; crypto.SHA256 is registered by the
+// "crypto/sha256" import above, which Check also uses directly for ath.
 func computeJKT(key jwk.Key) (string, error) {
 	tp, err := key.Thumbprint(crypto.SHA256)
 	if err != nil {

@@ -212,7 +212,7 @@ by design (it never says which check failed), so use the check meanings below.
 
 **`AuthenticationError` (401)** — one of checks 1–4:
 - **mTLS**: wrong/expired client cert, or the gateway doesn't trust its CA.
-- **DPoP**: clock skew > 60s (the proof's `iat` window), or a reused `jti`.
+- **DPoP**: clock skew > 60s (the proof's `iat` window), a reused `jti`, or an `ath` that does not match the presented token — typically a hand-rolled client that minted the proof before refreshing its token. Both SDKs mint a fresh proof per request, so they never hit this.
 - **JWT**: token expired, wrong client secret, or missing `cnf.jkt` binding.
 - **Fabric**: the agent DID is unregistered or revoked.
 

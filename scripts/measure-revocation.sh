@@ -35,7 +35,18 @@ if [[ -z "$AGENT_ID" ]]; then
   exit 1
 fi
 
-IDENTITY_URL="${IDENTITY_SERVICE_URL:-http://localhost:8082}"
+# identity-service ships behind control-plane mTLS (docker-compose.yml). When the
+# client material gen-secrets.sh wrote is present, speak HTTPS with that client
+# cert -- a plain-HTTP request against the mTLS listener returns 400.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ID_TLS="${ROOT}/identity-service/tls"
+ID_CURL=()
+if [ -f "${ID_TLS}/client.crt" ] && [ -f "${ID_TLS}/client.key" ] && [ -f "${ID_TLS}/client-ca.crt" ]; then
+  IDENTITY_URL="${IDENTITY_SERVICE_URL:-https://localhost:8082}"
+  ID_CURL=(--cacert "${ID_TLS}/client-ca.crt" --cert "${ID_TLS}/client.crt" --key "${ID_TLS}/client.key")
+else
+  IDENTITY_URL="${IDENTITY_SERVICE_URL:-http://localhost:8082}"
+fi
 REASON="${REVOKE_REASON:-revocation-drill-$(date +%s)}"
 
 echo "=== REVOCATION PROPAGATION DRILL ==="
@@ -45,7 +56,7 @@ echo "Reason       : $REASON"
 echo ""
 
 # Confirm agent is currently active
-status=$(curl -sf "$IDENTITY_URL/agents/$AGENT_ID" | jq -r '.status' 2>/dev/null || echo "unknown")
+status=$(curl -sf "${ID_CURL[@]}" "$IDENTITY_URL/agents/$AGENT_ID" | jq -r '.status' 2>/dev/null || echo "unknown")
 if [[ "$status" != "active" ]]; then
   echo "[WARN] Agent status is '$status' (not active). Revocation drill is most meaningful on an active agent."
 fi
@@ -55,7 +66,7 @@ T_START=$(date +%s%N)
 T_START_HUMAN=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 echo "[$T_START_HUMAN] Sending revocation request..."
 
-http_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$IDENTITY_URL/agents/$AGENT_ID/revoke" \
+http_code=$(curl -s -o /dev/null -w "%{http_code}" "${ID_CURL[@]}" -X POST "$IDENTITY_URL/agents/$AGENT_ID/revoke" \
   -H "Content-Type: application/json" \
   -d "{\"reason\": \"$REASON\"}")
 
@@ -75,7 +86,7 @@ ELAPSED=0
 CONFIRMED=false
 
 while [[ $ELAPSED -lt $MAX_WAIT ]]; do
-  confirmed_status=$(curl -sf "$IDENTITY_URL/agents/$AGENT_ID" | jq -r '.status' 2>/dev/null || echo "")
+  confirmed_status=$(curl -sf "${ID_CURL[@]}" "$IDENTITY_URL/agents/$AGENT_ID" | jq -r '.status' 2>/dev/null || echo "")
   if [[ "$confirmed_status" == "revoked" ]]; then
     CONFIRMED=true
     break

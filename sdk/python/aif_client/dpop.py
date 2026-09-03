@@ -6,7 +6,10 @@ format is matched byte-for-byte to the Go reference implementation in
 `scripts/test_oauth_dpop_test.go`:
 
 - JOSE header: ``{"typ":"dpop+jwt","alg":"ES256","jwk":{EC P-256 public key}}``
-- Payload:     ``{"jti","htm","htu","iat"}`` (RFC 9449 s4.2)
+- Payload:     ``{"jti","htm","htu","iat"}`` (RFC 9449 s4.2), plus ``ath`` --
+  base64url(SHA-256(access token)) -- on every gateway call, so the proof is bound
+  to the token it accompanies and not only to the key. Omitted at the token
+  endpoint, where no access token exists yet.
 - Signature:   ES256 = ECDSA/P-256/SHA-256, encoded as raw ``r||s`` (64 bytes),
   base64url without padding (RFC 7518 s3.4) -- **not** DER.
 
@@ -75,7 +78,8 @@ class DPoPKey:
         digest = hashlib.sha256(canonical.encode("ascii")).digest()
         return _b64url(digest)
 
-    def proof(self, htm: str, htu: str, *, iat: int | None = None) -> str:
+    def proof(self, htm: str, htu: str, *, iat: int | None = None,
+              access_token: str | None = None) -> str:
         """Build a signed DPoP proof for one HTTP request.
 
         Args:
@@ -84,6 +88,8 @@ class DPoPKey:
                  fragment (RFC 9449 s4.2). Must equal what the gateway
                  reconstructs, or the check fails.
             iat: Override issued-at (seconds); for tests only.
+            access_token: The bearer this proof accompanies. Adds ``ath``
+                 (RFC 9449 s4.2). Leave ``None`` at the token endpoint.
         """
         header = {"typ": "dpop+jwt", "alg": "ES256", "jwk": self._jwk}
         payload = {
@@ -92,6 +98,10 @@ class DPoPKey:
             "htu": htu,
             "iat": iat if iat is not None else int(time.time()),
         }
+        if access_token is not None:
+            # RFC 9449 s4.2: base64url(SHA-256(ASCII(access token))), no padding.
+            # Omitted at the token endpoint -- there is no access token yet.
+            payload["ath"] = _b64url(hashlib.sha256(access_token.encode("ascii")).digest())
 
         signing_input = (
             _b64url(json.dumps(header, separators=(",", ":")).encode())

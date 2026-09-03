@@ -70,11 +70,54 @@ func gatewayURL() string {
 	return "https://localhost:9090"
 }
 
+// identityTLSDir is where gen-secrets.sh writes the control-plane mTLS client
+// material. The test runs from scripts/, so the repo root is one level up.
+const identityTLSDir = "../identity-service/tls"
+
 func identityURL() string {
 	if u := os.Getenv("IDENTITY_SERVICE_URL"); u != "" {
 		return u
 	}
+	if identityMTLS() {
+		return "https://localhost:8082"
+	}
 	return "http://localhost:8082"
+}
+
+// identityMTLS reports whether the shipped control-plane mTLS material exists.
+// identity-service ships behind mTLS (docker-compose.yml); a plain-HTTP POST
+// against that listener returns 400, which is how this test used to fail.
+func identityMTLS() bool {
+	for _, f := range []string{"client.crt", "client.key", "client-ca.crt"} {
+		if _, err := os.Stat(identityTLSDir + "/" + f); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// identityClient presents the provisioner's control-plane client certificate
+// when identity-service requires one, and is the default client otherwise.
+func identityClient(t *testing.T) *http.Client {
+	t.Helper()
+	if !identityMTLS() {
+		return http.DefaultClient
+	}
+	cert, err := tls.LoadX509KeyPair(identityTLSDir+"/client.crt", identityTLSDir+"/client.key")
+	if err != nil {
+		t.Fatalf("identity-service client cert: %v", err)
+	}
+	caPEM, err := os.ReadFile(identityTLSDir + "/client-ca.crt")
+	if err != nil {
+		t.Fatalf("identity-service CA: %v", err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		RootCAs:      pool,
+		MinVersion:   tls.VersionTLS13,
+	}}}
 }
 
 // provisionedAgent holds the credentials identity-service returns exactly once.
@@ -89,7 +132,7 @@ type provisionedAgent struct {
 func provisionAgent(t *testing.T, role, scope, owner string) *provisionedAgent {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"role": role, "scope": scope, "owner": owner})
-	resp, err := http.Post(identityURL()+"/agents", "application/json", bytes.NewReader(body))
+	resp, err := identityClient(t).Post(identityURL()+"/agents", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("provision %s: %v", role, err)
 	}
@@ -122,7 +165,7 @@ func recordDelegation(t *testing.T, agentDID, from, scope string, maxDepth int) 
 		"agent_did": agentDID, "from_identity": from,
 		"scope": scope, "max_depth": maxDepth, "expires_at": exp,
 	})
-	resp, err := http.Post(identityURL()+"/delegations", "application/json", bytes.NewReader(body))
+	resp, err := identityClient(t).Post(identityURL()+"/delegations", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("delegation %s: %v", agentDID, err)
 	}
@@ -133,7 +176,7 @@ func recordDelegation(t *testing.T, agentDID, from, scope string, maxDepth int) 
 func revokeAgentE2E(t *testing.T, agentID, reason string) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"reason": reason})
-	resp, err := http.Post(fmt.Sprintf("%s/agents/%s/revoke", identityURL(), agentID), "application/json", bytes.NewReader(body))
+	resp, err := identityClient(t).Post(fmt.Sprintf("%s/agents/%s/revoke", identityURL(), agentID), "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("revoke %s: %v", agentID, err)
 	}
@@ -181,7 +224,7 @@ func callGateway(t *testing.T, client *http.Client, agentClientID, agentSecret, 
 	token := requestDPoPToken(t, agentClientID, agentSecret, dpopKey)
 
 	htu := gatewayURL() + path
-	proof, err := buildDPoPProof(dpopKey, method, htu)
+	proof, err := buildDPoPProof(dpopKey, method, htu, token)
 	if err != nil {
 		t.Fatalf("dpop proof: %v", err)
 	}

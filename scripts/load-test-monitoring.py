@@ -40,6 +40,21 @@ from aif_client import AIFAgent  # noqa: E402
 from aif_client.errors import AuthenticationError, PermissionDeniedError  # noqa: E402
 
 IDENTITY_SERVICE_URL = "http://localhost:8082"
+
+# identity-service ships behind control-plane mTLS (docker-compose.yml). When the
+# client material gen-secrets.sh wrote is present, speak HTTPS with that client
+# cert -- a plain-HTTP request against the mTLS listener returns 400.
+_ID_TLS = ROOT / "identity-service" / "tls"
+_ID_MTLS = all((_ID_TLS / f).is_file() for f in ("client.crt", "client.key", "client-ca.crt"))
+if _ID_MTLS:
+    IDENTITY_SERVICE_URL = "https://localhost:8082"
+
+
+def _identity_client() -> httpx.Client:
+    if not _ID_MTLS:
+        return httpx.Client(timeout=15.0)
+    return httpx.Client(timeout=15.0, verify=str(_ID_TLS / "client-ca.crt"),
+                        cert=(str(_ID_TLS / "client.crt"), str(_ID_TLS / "client.key")))
 PROVISIONED_DIR = ROOT / "agents" / "provisioned"
 
 # The only route mcp-demo actually implements (see mcp-demo/main.go) — a
@@ -163,7 +178,7 @@ def run_identity_service_load():
         "identity-service directly (builds up the enrollment-latency sample)...")
     created = 0
     revoked = 0
-    with httpx.Client(timeout=15.0) as client:
+    with _identity_client() as client:
         for i in range(ENROLL_BATCH_SIZE):
             role = random.choice(["load-test-agent", "load-test-reader"])
             resp = client.post(

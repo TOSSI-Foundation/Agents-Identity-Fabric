@@ -68,7 +68,7 @@ Requires Python 3.9+. Two runtime dependencies: `httpx` (HTTP/mTLS) and
 | mTLS | presents `agent.crt` + `agent.key`; verifies the gateway's TLS server cert |
 | OAuth token | `client_credentials` grant against Keycloak, cached, requests `AGENT_SCOPE` explicitly |
 | DPoP binding | one P-256 key per agent; Keycloak binds `cnf.jkt` to it |
-| DPoP proof | a fresh ES256 proof (new `jti`) per request, correct `htm`/`htu` |
+| DPoP proof | a fresh ES256 proof (new `jti`) per request, correct `htm`/`htu`, and `ath` binding it to the access token it accompanies |
 | Token refresh | proactive, at 80% of the token lifetime |
 | 401 handling | one forced token refresh + retry, then a typed error |
 | Errors | `AuthenticationError` (401), `PermissionDeniedError` (403), … |

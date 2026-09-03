@@ -104,7 +104,11 @@ func jwkThumbprint(pub *ecdsa.PublicKey) (string, error) {
 // buildDPoPProof creates a DPoP proof JWT for the given HTTP method + URL.
 // The key is an ephemeral P-256 key generated per test run.
 // Per RFC 9449 s4.2: htu MUST NOT include query or fragment.
-func buildDPoPProof(priv *ecdsa.PrivateKey, htm, htu string) (string, error) {
+//
+// accessToken binds the proof to the token it accompanies via ath. Pass "" at the
+// token endpoint, where no access token exists yet; pass the bearer everywhere else,
+// or the gateway refuses the proof at check 2.
+func buildDPoPProof(priv *ecdsa.PrivateKey, htm, htu, accessToken string) (string, error) {
 	pub := &priv.PublicKey
 
 	// JWK representation of the public key (for the header)
@@ -136,6 +140,11 @@ func buildDPoPProof(priv *ecdsa.PrivateKey, htm, htu string) (string, error) {
 		"htm": htm,                  // HTTP method
 		"htu": htu,                  // HTTP URI (no query/fragment)
 		"iat": time.Now().Unix(),    // issued at (must be within 60s of server clock)
+	}
+	if accessToken != "" {
+		// RFC 9449 s4.2: base64url(SHA-256(ASCII(access token))), no padding.
+		h := sha256.Sum256([]byte(accessToken))
+		payload["ath"] = base64URLEncode(h[:])
 	}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
@@ -206,7 +215,7 @@ func requestDPoPToken(t *testing.T, clientID, clientSecret string, priv *ecdsa.P
 	t.Helper()
 
 	// Build DPoP proof for the token endpoint (POST)
-	dpopProof, err := buildDPoPProof(priv, "POST", tokenURL())
+	dpopProof, err := buildDPoPProof(priv, "POST", tokenURL(), "")
 	if err != nil {
 		t.Fatalf("build DPoP proof: %v", err)
 	}

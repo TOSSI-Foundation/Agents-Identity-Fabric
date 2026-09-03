@@ -118,11 +118,13 @@ func TestNewDecisionSigner_RejectsGarbage(t *testing.T) {
 }
 
 // TestEmitDecision_NilSignerStillEmits: unit tests build pipelines without a
-// signer. That path must not panic — but production cannot reach it, because
-// main.go exits if the signer cannot be built.
+// signer. That path must not panic and must not report a failure — an allow with
+// no signer would otherwise 503 every pipeline test. Production cannot reach it,
+// because main.go exits if the signer cannot be built.
 func TestEmitDecision_NilSignerStillEmits(t *testing.T) {
 	p := &Pipeline{cfg: &config{}}
 	assert.NotPanics(t, func() {
-		p.emitDecision(time.Now(), "deny", "mtls", "", "", "action_a")
+		assert.NoError(t, p.emitDecision(time.Now(), "deny", "mtls", "", "", "action_a"))
+		assert.NoError(t, p.emitDecision(time.Now(), "allow", "", "", "", "action_a"))
 	})
 }

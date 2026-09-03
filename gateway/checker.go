@@ -315,7 +315,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "check1_mtls_fail",
 			"error", err.Error(),
 			"remote_addr", r.RemoteAddr)
-		p.emitDecision(pipelineStart, "deny", "mtls", "", "", requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "mtls", "", "", requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -329,7 +329,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "check2_dpop_fail",
 			"error", err.Error(),
 			"agent_did", agentDID)
-		p.emitDecision(pipelineStart, "deny", "dpop", agentDID, "", requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "dpop", agentDID, "", requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -339,7 +339,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	bearerToken := extractBearer(r)
 	if bearerToken == "" {
 		slog.ErrorContext(ctx, "check3_jwt_missing_token", "agent_did", agentDID)
-		p.emitDecision(pipelineStart, "deny", "jwt", agentDID, "", requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "jwt", agentDID, "", requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -350,7 +350,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "check3_jwt_fail",
 			"error", err.Error(),
 			"agent_did", agentDID)
-		p.emitDecision(pipelineStart, "deny", "jwt", agentDID, "", requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "jwt", agentDID, "", requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -366,7 +366,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "check4_fabric_fail",
 			"error", err.Error(),
 			"agent_did", agentDID)
-		p.emitDecision(pipelineStart, "deny", "fabric", agentDID, "", requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "fabric", agentDID, "", requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -385,7 +385,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "check5_params_fail",
 			"error", err.Error(),
 			"agent_did", agentDID)
-		p.emitDecision(pipelineStart, "deny", "params", agentDID, claims.HumanSub, requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "params", agentDID, claims.HumanSub, requestedAction)
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
@@ -418,7 +418,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 			"scope", claims.Scope,
 			"ledger_scope", fabricRes.LedgerScope,
 			"requested_action", requestedAction)
-		p.emitDecision(pipelineStart, "deny", "opa", agentDID, claims.HumanSub, requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "opa", agentDID, claims.HumanSub, requestedAction)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -435,13 +435,23 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			slog.ErrorContext(ctx, "check6_routing_deny",
 				"agent_did", agentDID, "requested_action", requestedAction)
-			p.emitDecision(pipelineStart, "deny", "routing", agentDID, humanSubOrFallback(claims), requestedAction)
+			_ = p.emitDecision(pipelineStart, "deny", "routing", agentDID, humanSubOrFallback(claims), requestedAction)
 			http.Error(w, "Bad Gateway", http.StatusBadGateway)
 			return
 		}
 	}
 
-	p.emitDecision(pipelineStart, "allow", "", agentDID, humanSubOrFallback(claims), requestedAction)
+	// FAIL-CLOSED on audit. An unsigned deny record loses observability; an
+	// unsigned ALLOW record loses non-repudiation over an action that then
+	// happens. No signature, no action. 503 rather than 500: the five checks
+	// passed and the gateway could not discharge its own audit duty, which is a
+	// service condition the client may retry, not a client error.
+	if err := p.emitDecision(pipelineStart, "allow", "", agentDID, humanSubOrFallback(claims), requestedAction); err != nil {
+		recordPipelineOutcome(pipelineStart, "deny", "audit")
+		slog.ErrorContext(ctx, "allow_denied_unsigned_record", "error", err.Error(), "agent_did", agentDID)
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	slog.InfoContext(ctx, "pipeline_allow",
 		"agent_did", agentDID,
 		"human_sub", claims.HumanSub,

@@ -2,8 +2,8 @@
 
 These tests reproduce, on the client side, exactly what
 ``gateway/dpop.go`` checks: header shape, claim set, ES256 raw r||s signature,
-and the RFC 7638 thumbprint. If any of these drift, the gateway 401s every
-request, so they are the SDK's most important tests.
+the ``ath`` token binding, and the RFC 7638 thumbprint. If any of these drift,
+the gateway 401s every request, so they are the SDK's most important tests.
 """
 
 import base64
@@ -98,3 +98,23 @@ def test_thumbprint_matches_rfc7638_canonical_form():
 def test_stable_key_stable_thumbprint():
     priv = ec.generate_private_key(ec.SECP256R1())
     assert DPoPKey(priv).thumbprint() == DPoPKey(priv).thumbprint()
+
+
+# One fixed token, one fixed expected ath, asserted verbatim here and in
+# sdk/typescript/test/dpop.test.ts. If the two SDKs ever disagree on ath, one of
+# them 401s at the gateway and nothing else in the system says which.
+ATH_OF_TOK = "GnZ0607njffhrEOak8P6jjyUV4TU3sn9jjARc4svHWI"
+
+
+def test_ath_binds_proof_to_access_token():
+    import hashlib
+
+    _, payload, _ = _parts(DPoPKey().proof("POST", "https://gw/x", access_token="tok"))
+    assert payload["ath"] == ATH_OF_TOK
+    assert _b64url_decode(payload["ath"]) == hashlib.sha256(b"tok").digest()
+
+
+def test_no_access_token_omits_ath():
+    """The token endpoint has no access token yet, so the proof must not carry ath."""
+    _, payload, _ = _parts(DPoPKey().proof("POST", "https://kc/token"))
+    assert "ath" not in payload

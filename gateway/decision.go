@@ -91,20 +91,29 @@ func (s *decisionSigner) sign(rec *DecisionRecord) error {
 	return nil
 }
 
-// emitDecision records one authorization outcome: the Prometheus counters (as
-// before) plus a signed, greppable audit line.
+// emitDecision records one authorization outcome: a signed, greppable audit line,
+// then the Prometheus counters.
 //
-// A signing failure does NOT fail the request. The decision has already been made
-// by the five checks; refusing an otherwise-authorized call because an audit line
-// could not be signed would convert an observability fault into an outage. It is
-// logged at ERROR so the gap is visible rather than silent.
+// FAIL-CLOSED on the allow path only. An unsigned deny record is a lost signature
+// on an action that did not happen; an unsigned ALLOW record is an executed action
+// with no non-repudiable trace. Different losses, different handling: a signing
+// failure on an allow is returned to the caller, which refuses the request instead
+// of proxying it, while a signing failure on a deny is logged at ERROR and the
+// record emitted unsigned. The availability cost of failing closed here is
+// approximately zero — the signer is an in-process ECDSA over a key parsed and
+// validated at startup, with no network call, no external service and no token to
+// expire, so a runtime signing failure means a memory or crypto fault in a process
+// that is already serving requests. The trade the earlier version of this comment
+// described (audit fault vs outage) was never a real trade.
+//
+// The counters are recorded AFTER signing and marshalling, so an allow that is
+// about to be refused for an unsigned record is never counted as an allow; the
+// caller records it as ("deny", "audit") itself.
 //
 // When signer is nil (unit tests construct pipelines without one) the record is
-// still emitted, unsigned. Production cannot reach that state: main.go fails to
-// start if the signer cannot be built.
-func (p *Pipeline) emitDecision(start time.Time, decision, failedCheck, agentDID, humanSub, action string) {
-	recordPipelineOutcome(start, decision, failedCheck)
-
+// still emitted, unsigned, and nil is returned. Production cannot reach that state:
+// main.go fails to start if the signer cannot be built.
+func (p *Pipeline) emitDecision(start time.Time, decision, failedCheck, agentDID, humanSub, action string) error {
 	rec := DecisionRecord{
 		TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		AgentDID:    agentDID,
@@ -115,13 +124,20 @@ func (p *Pipeline) emitDecision(start time.Time, decision, failedCheck, agentDID
 	}
 	if p.signer != nil {
 		if err := p.signer.sign(&rec); err != nil {
-			slog.Error("decision_record_sign_failed", "error", err.Error(), "agent_did", agentDID)
+			slog.Error("decision_record_sign_failed", "error", err.Error(), "agent_did", agentDID, "decision", decision)
+			if decision == "allow" {
+				return err
+			}
 		}
 	}
 	blob, err := json.Marshal(&rec)
 	if err != nil {
+		// Unreachable in practice — every DecisionRecord field is a string — but
+		// the allow path must never proceed on a record it could not produce.
 		slog.Error("decision_record_marshal_failed", "error", err.Error(), "agent_did", agentDID)
-		return
+		return err
 	}
+	recordPipelineOutcome(start, decision, failedCheck)
 	slog.Info("decision_record", "record", string(blob))
+	return nil
 }

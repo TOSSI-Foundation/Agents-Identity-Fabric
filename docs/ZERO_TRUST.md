@@ -52,7 +52,7 @@ Against the seven tenets of SP 800-207 §2.1.
 | 4 | Access determined by dynamic policy including observable state | **Partial** | Policy consumes identity, token entitlement, ledger-derived delegation depth and effective scope, chain expiry, and request parameters (`gateway/checker.go:291`). It consumes no behavioural, environmental, or asset-state attributes. See §5.3 |
 | 5 | The enterprise monitors the integrity and security posture of all assets | **Not met** | There is no attestation of the agent runtime or its host. A certificate proves identity, never health. See §5.4 |
 | 6 | Authentication and authorization are dynamic and strictly enforced before access | **Partial** | Strictly enforced and fail-closed — every error path returns before the proxy call, and `default allow := false` (`policy/gateway.rego:6`) means an undefined rule denies. But a cache hit (`gateway/fabric.go:221`) skips the revocation query for up to `HLFCacheTTL`. See §5.2 |
-| 7 | Collect state and use it to improve security posture | **Partial** | Per-check latency histograms, outcome counters, and ECDSA-signed decision records on every allow and deny (`gateway/decision.go:105`). Nothing yet consumes them to adapt policy — the loop is open |
+| 7 | Collect state and use it to improve security posture | **Partial** | Per-check latency histograms, outcome counters, and ECDSA-signed decision records on every allow and deny (`gateway/decision.go:116`); an allow whose record cannot be signed is refused rather than proxied (`gateway/checker.go:444-454`). Nothing yet consumes them to adapt policy — the loop is open |
 
 **Score: 5½ of 7**, with the two clean misses (5, and the enforcement half of 1)
 both traceable to named, specific causes rather than to hand-waving. (Tenet 1 was
@@ -70,7 +70,7 @@ SP 800-207 §3.1's logical components, mapped to what actually exists:
 | PKI | Fabric CA | Issues every agent certificate; the sole mTLS trust anchor |
 | ID management | Keycloak | OAuth 2.0 / OIDC, DPoP-bound tokens, introspection |
 | Data access policy | Rego + the ledger | Rules are local; **the inputs are consensus-backed** — §4 |
-| Activity logs | Signed decision records | Every allow and every deny, tamper-evident |
+| Activity logs | Signed decision records | Every allow and every deny, tamper-evident; an unsignable allow is refused, so no action executes without a signed record |
 | CDM (asset posture) | **Absent** | §5.4 |
 | Threat intelligence feed | **Absent** | §5.3 |
 
@@ -210,7 +210,7 @@ report exactly what a compromised agent chose to report.
 
 ### 5.5 Replay resistance is scoped to a single instance
 
-The DPoP `jti` cache is in-memory per gateway process (`gateway/dpop.go:27,240`).
+The DPoP `jti` cache is in-memory per gateway process (`gateway/dpop.go:27-29,273-276`).
 Correct at one instance; under HA the same proof replays successfully against a
 different replica. Tenet 3's per-request guarantee holds only for the
 single-instance deployment. Do not claim replay resistance unqualified.

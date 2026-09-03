@@ -130,7 +130,7 @@ export class AIFAgent {
 
     const reqHeaders: Record<string, string> = { ...headers };
     // Fresh DPoP proof bound to this method + URL, new jti each time.
-    reqHeaders["DPoP"] = this.key.proof(method, htu(url));
+    reqHeaders["DPoP"] = this.key.proof(method, htu(url), undefined, token);
     // NB: the gateway extracts the token with a literal "Bearer " prefix
     // (gateway/checker.go extractBearer), so use Bearer -- not DPoP -- even
     // though the token itself is DPoP-bound.
