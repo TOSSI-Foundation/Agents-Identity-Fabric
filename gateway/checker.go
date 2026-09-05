@@ -464,7 +464,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	forwardReq := r.Clone(ctx)
 	forwardReq.Header.Del("Authorization")
 	forwardReq.Header.Del("DPoP")
-	// Strip all X-Forwarded-* headers (we set our own below)
+	// Strip all X-Forwarded-* headers; the reverse proxy re-adds its own X-Forwarded-For.
 	for k := range forwardReq.Header {
 		if strings.HasPrefix(strings.ToLower(k), "x-forwarded-") {
 			forwardReq.Header.Del(k)
@@ -474,7 +474,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	// Explicitly delete any incoming spoofed gateway trust headers before setting
 	// our own. Header.Set replaces, but explicit Del is defensively clearer and
 	// prevents any multi-value header confusion.
-	for _, h := range []string{"X-Human-Sub", "X-Agent-DID", "X-Agent-Scope", "X-Delegation-Depth", "X-HLF-Verified"} {
+	for _, h := range []string{"X-Human-Sub", "X-Agent-DID", "X-Agent-Scope", "X-Delegation-Depth", "X-HLF-Verified", "X-Delegated-By"} {
 		forwardReq.Header.Del(h)
 	}
 

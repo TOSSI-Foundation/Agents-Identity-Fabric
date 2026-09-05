@@ -1,5 +1,128 @@
 # Changelog
 
+## 2026-09-08 — Review-driven corrections
+
+Findings from a third-party review of the paper against this tree. None of these
+changes an authorization decision; each exists so that a sentence in the paper is
+true of the code it describes.
+
+- **`gateway/dpop.go`** — the `ath` comparison is `subtle.ConstantTimeCompare`.
+  Nothing secret is compared today: the expected value is derived from the token
+  the caller itself presented. But the paper states the compare is constant-time,
+  and a comparison in an authorization path should be the thing the paper says it
+  is rather than a `!=` that a later call site inherits.
+
+- **`gateway/checker.go`** — `X-Delegated-By` is stripped before proxying. The
+  gateway reads it from the client as the attribution the policy's delegation rule
+  checks, and it was the one client-asserted header still reaching the tool server.
+  With the delegator allowlist empty, as shipped, the rule passes on its absence.
+
+- **`chaincode/delegationchain/`**, **`policy/gateway.rego`** — two comments
+  corrected. The MSP gate on `RecordDelegation` matches four sibling entry points
+  across `agentregistry` and `revocationmgr`, not three; and the parameter-bound
+  map is not empty in the shipped file, which carries the two bounds the measured
+  deployment ran with.
+
+## 2026-09-05 — Bind DPoP proofs to their token, fail closed on unsigned allow records, ship the measured policy
+
+The previous entry deliberately left two defects open because both sit inside the
+binary that produced the paper's §8 and re-measuring was not on the table. It is
+now: the paper's own harness (the UNMS sibling repo) was run against this tree on
+a full local stack — three-org Fabric, Keycloak, identity-service, gateway, and the
+UNMS tool server — so both are closed here and §8 is re-measured on the binary
+being published. Every result below was produced by that harness, not asserted.
+
+- **`gateway/dpop.go`** — check 2 now verifies `ath`, the access-token hash claim
+  of RFC 9449 §4.2. `cnf.jkt` binds the *token* to a key; `ath` binds the *proof*
+  to that token. Without it a proof minted for one token is usable with any other
+  token bound to the same key — the case `cnf.jkt` alone cannot catch, and the one
+  that opens the moment a deployment issues two differently-scoped tokens to one
+  key (token exchange, scope narrowing). The token hashed is read from the same
+  request with the same helper check 3 uses to introspect it, so the value verified
+  and the value introspected cannot diverge. A proof presented with no bearer is
+  refused at check 2; it was already going to be refused at check 3, so this is
+  RFC-correct and one check earlier — the only visible change is `failed_check`
+  in the signed record reading `dpop` instead of `jwt` for that case.
+
+  `dpop.go` had no unit tests at all and every pipeline test injects `mockDPoP`, so
+  a green suite after this change would have proved nothing about it.
+  `dpop_ath_test.go` drives the real `dpopCheck`; the case worth naming is *a proof
+  for token A replayed with token B*, same key — the one `ath` adds rather than
+  restates.
+
+- **`sdk/python/`, `sdk/typescript/`** — `proof()` takes the access token and adds
+  `ath` on every gateway call. The token-endpoint proof is unchanged: there is no
+  access token yet to hash. Both suites assert the same fixed vector verbatim
+  (`sha256("tok")`, base64url), because if the two SDKs ever disagree on `ath` one
+  of them 401s at the gateway and nothing else in the system says which. The
+  TypeScript `npm test` script also passed a bare directory to `node --test`, which
+  Node 22+ rejects; it is a shell glob now.
+
+- **`gateway/decision.go`, `gateway/checker.go`** — audit signing fails closed on
+  the allow path. An unsigned deny record is a lost signature on an action that did
+  not happen; an unsigned *allow* record is an executed action with no
+  non-repudiable trace. So `emitDecision` returns the signing error, the allow path
+  refuses with 503 rather than proxying, and the outcome is counted as
+  `deny/audit` — never as an allow — because the Prometheus counters now record
+  after signing, not before. Denies stay best-effort. The availability argument the
+  old comment made ("an audit fault must not become an outage") did not survive the
+  code: the signer is an in-process ECDSA over a key parsed and validated at
+  startup, with no network call, no external service and no token to expire, so a
+  runtime signing failure means a memory or crypto fault in a process already
+  serving requests. The trade was never real. `audit_failclosed_test.go` proves an
+  unsignable record 503s with the downstream never reached, and its control proves
+  a signable one proceeds — so the test measures the signature, not the mocks.
+
+- **`policy/gateway.rego`** — ships the `k8s.get_pod_logs.tailLines ∈ [1, 2000]`
+  bound the measured UNMS deployment ran with. This resolves the paper's
+  Appendix C.1 figure of "203 lines" that matched no commit: it was the deployed
+  copy, which was this file plus that bound. Without it the release cannot
+  reproduce §8.2's five parameter-bound assertions. The bound is safe only because
+  `k8s.get_pod_logs` declares `tailLines` in its `required[]` on the tool server —
+  `_param_within` denies an absent bounded parameter — and the comment says so.
+  Rule count moves from 75 to 76.
+
+- **`scripts/provision.sh`, `scripts/e2e_gateway_test.go`,
+  `scripts/measure-revocation.sh`, `scripts/load-test-monitoring.py`** — all four
+  spoke plain HTTP to identity-service, which the shipped compose puts behind
+  control-plane mTLS, and got a bare `HTTP 400` for it. `make provision` could not
+  pass its own preflight against the compose it ships with, while its Go step three
+  lines later already switched to mTLS correctly. Each now uses the client material
+  `gen-secrets.sh` writes to `identity-service/tls/` when it is present, and falls
+  back to plain HTTP when it is not (development without mTLS). The e2e test also
+  trusts the gateway's dev server certificate in `gateway/tls/` by default — the
+  same script writes it — so `make e2e` passes on a fresh `make up` with no exports
+  beyond the three fixture client secrets.
+
+- **`docs/`** — `dpop.go` and `decision.go` line citations re-derived;
+  THREAT_MODEL's stolen-token row states what `ath` adds; ZERO_TRUST's tenet-7 row
+  and activity-log row state the fail-closed allow; PROVIDER_SETUP lists an `ath`
+  mismatch among the 401 causes (a hand-rolled client that minted its proof before
+  refreshing its token — both SDKs mint per request and never hit it).
+
+**Verified against the live stack.** Release suites: chaincode 11/11 (three real
+peers), gateway→MCP boundary 3/3 plus one skip, `make e2e` 3/3 (allow, out-of-scope
+deny, revoked deny — with `ath` proofs, through mTLS provisioning). Paper harness: preflight clean,
+ledger 9/9, tool-server boundary 9 enforced / 0 failed / 2 exposed, portal auth
+6/0 with the operator-password path unexercised, transitive revocation proven,
+gateway 18/22 — the four failures are `rapp.list` and `k8s.get_pod_logs` reaching a
+rappmanager and a Kubernetes API that exist only on the original host; the gateway
+*allowed* each and the tool server returned 500, and all 21 decision records were
+signed with denies naming their check. Latency, overhead, throughput and revocation
+were re-measured on this binary; the figures are in the sibling harness's
+`results/` and in the paper checklist.
+
+**Deliberately not done.** No shared `jti` store, no Redis, no Fabric event
+listener for cache invalidation, no signed `X-AIF-Decision` header — the last would
+put verification logic in the tool server, which is the property the paper measures
+the absence of. Replay resistance remains a single-instance property and is stated
+as one.
+
+**Migration required.** The gateway refuses any DPoP proof without `ath` from the
+moment it restarts. Every client must be rebuilt against the updated SDKs, or carry
+the equivalent change if it mints its own proofs. There is no compatibility flag: a
+`DPOP_REQUIRE_ATH=false` escape hatch would be a permanent hole with a friendly name.
+
 ## 2026-09-03 — Close the two authorization gaps the paper names, and the docs that disagree with it
 
 The paper's §5.3 and §5.4 each name a defect in this tree and say plainly that it

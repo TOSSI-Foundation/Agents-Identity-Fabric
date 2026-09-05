@@ -62,7 +62,7 @@ ledger_scope_match if {
 # _param_limits maps an action to per-parameter bounds. Each bound is
 # {"min": <number>} and/or {"max": <number>} — either or both; whichever
 # side is omitted is unconstrained on that side only. An action absent from
-# the map has no parameter constraint. Empty by default — this is a
+# the map has no parameter constraint. Shipped with two bounds — this is a
 # framework file, not a deployment's config; add entries per action in your
 # own deployment, the same way agents/*.yaml and tool-endpoints.yaml start
 # empty and get populated per deployment, not hardcoded here.

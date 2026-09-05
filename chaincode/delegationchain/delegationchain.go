@@ -195,7 +195,7 @@ func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionCo
 	}
 
 	// Only SecurityOrgMSP may mint a delegation edge, matching RevokeDelegation
-	// below and the three entry points in agentregistry and revocationmgr. The
+	// below and the four entry points in agentregistry and revocationmgr. The
 	// on-chain invariants constrain what an edge may say; this constrains who may
 	// create one at all. §5.4 of the paper is the account of why it was missing.
 	mspID, mspErr := ctx.GetClientIdentity().GetMSPID()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -191,7 +192,7 @@ func (d *dpopCheck) Check(r *http.Request, htm, htu string) (string, error) {
 		return "", fmt.Errorf("DPoP missing ath claim")
 	}
 	sum := sha256.Sum256([]byte(accessToken))
-	if want := base64.RawURLEncoding.EncodeToString(sum[:]); athVal != want {
+	if want := base64.RawURLEncoding.EncodeToString(sum[:]); subtle.ConstantTimeCompare([]byte(athVal), []byte(want)) != 1 {
 		return "", fmt.Errorf("DPoP ath does not match the presented access token")
 	}
 

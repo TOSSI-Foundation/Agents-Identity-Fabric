@@ -191,7 +191,16 @@ func mtlsClient(t *testing.T, certPEM, keyPEM string) *http.Client {
 		t.Fatalf("load agent keypair: %v", err)
 	}
 	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-	if ca := os.Getenv("GATEWAY_SERVER_CA"); ca != "" {
+	// gen-secrets.sh writes the gateway's dev server certificate to gateway/tls/;
+	// trust it by default so `make e2e` works on a fresh `make up` without an
+	// export. GATEWAY_SERVER_CA still overrides for any other deployment.
+	ca := os.Getenv("GATEWAY_SERVER_CA")
+	if ca == "" {
+		if _, err := os.Stat("../gateway/tls/server.crt"); err == nil {
+			ca = "../gateway/tls/server.crt"
+		}
+	}
+	if ca != "" {
 		pem, err := os.ReadFile(ca)
 		if err != nil {
 			t.Fatalf("read GATEWAY_SERVER_CA: %v", err)
