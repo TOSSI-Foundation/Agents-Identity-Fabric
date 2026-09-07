@@ -92,13 +92,12 @@ services:
       # existing deployment that has not opted in.
       IDENTITY_WRITE_CNS: "system-provisioner"
       IDENTITY_REVOKE_CNS: "system-provisioner"
-    # No host port: identity-service is an internal control plane, reachable only
-    # by the gateway/provisioning tools over app_net. To reach it from the host
-    # for operations, uncomment a LOOPBACK-ONLY binding (never 0.0.0.0):
-    #   ports:
-    #     - "127.0.0.1:8082:8082"
-    expose:
-      - "8082"
+    # Published on LOOPBACK ONLY (never 0.0.0.0): the host-side provisioning
+    # tools (aif, provision-agents, make provision) call it at
+    # https://127.0.0.1:8082, and mTLS plus the CN allowlists still gate every
+    # caller. Inside app_net the gateway reaches it by service name.
+    ports:
+      - "127.0.0.1:8082:8082"
     volumes:
       - ./identity-service/tls:/app/tls:ro
       - ./identity-service/keystore:/app/keystore:ro
@@ -152,7 +151,7 @@ services:
       HLF_CACHE_TTL: "${HLF_CACHE_TTL-25s}"
     ports:
       - "9090:9090"
-      - "9091:9091"
+      - "127.0.0.1:9091:9091"   # metrics are unauthenticated; loopback only
     # Makes host.docker.internal resolve to the docker host from inside this
     # container (Docker resolves the "host-gateway" literal itself). Native on
     # Docker Desktop, needs this line on Linux. Lets DOWNSTREAM_URL name a tool
@@ -179,7 +178,7 @@ services:
   # gateway." Publishing 8181 to the host would let anything that can reach
   # this machine skip all 5 gateway checks and call mcp-demo directly. Reached
   # only via the gateway container, over app_net, at DOWNSTREAM_URL above
-  # (http://mcp-demo:8181).
+  # (https://mcp-demo:8181).
   mcp-demo:
     build:
       context: ./mcp-demo
@@ -227,7 +226,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
     ports:
-      - "9099:9090"  # 9090 is already the gateway's mTLS port on the host
+      - "127.0.0.1:9099:9090"  # loopback only; 9090 is the gateway's mTLS port on the host
     networks:
       - app_net
       - fabric_test  # to scrape the Fabric orderer/peer operations endpoints (9443-9446)
@@ -245,7 +244,7 @@ services:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"  # anonymous Grafana; loopback only
     networks:
       - app_net
     depends_on:

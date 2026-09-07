@@ -104,7 +104,7 @@ client_uuid() {
     --query clientId="$1" \
     --fields id \
     --config /tmp/kcadm.config 2>/dev/null \
-    | grep -o '"id" : "[^"]*"' | head -1 | grep -o '[a-f0-9-]*' || true
+    | grep -o '"id" : "[^"]*"' | head -1 | grep -o '[a-f0-9-]\{36\}' || true
 }
 
 # ---------------------------------------------------------------------------
@@ -379,7 +379,7 @@ if [ -z "${GW_UUID}" ] || [ -z "${RM_UUID}" ]; then
 else
   SA_ID=$(kcadm_cmd get clients/"${GW_UUID}"/service-account-user \
     -r "${REALM}" \
-    --config /tmp/kcadm.config 2>/dev/null | grep -o '"id" : "[^"]*"' | head -1 | grep -o '[a-f0-9-]*' || echo "")
+    --config /tmp/kcadm.config 2>/dev/null | grep -o '"id" : "[^"]*"' | head -1 | grep -o '[a-f0-9-]\{36\}' || echo "")
   if [ -z "${SA_ID}" ]; then
     echo "  [WARN] Could not find gateway-introspect service account user — skipping"
   else
@@ -387,7 +387,7 @@ else
     for ROLE in ${ROLES}; do
       ROLE_ID=$(kcadm_cmd get clients/"${RM_UUID}"/roles/"${ROLE}" \
         -r "${REALM}" \
-        --config /tmp/kcadm.config 2>/dev/null | grep -o '"id" : "[^"]*"' | head -1 | grep -o '[a-f0-9-]*' || echo "")
+        --config /tmp/kcadm.config 2>/dev/null | grep -o '"id" : "[^"]*"' | head -1 | grep -o '[a-f0-9-]\{36\}' || echo "")
       if [ -z "${ROLE_ID}" ]; then
         echo "  [WARN] Role '${ROLE}' not found in realm-management — skipping"
         continue

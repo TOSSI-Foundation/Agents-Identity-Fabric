@@ -26,11 +26,14 @@ exceed — see [`docs/AUTHORING_RULES.md`](AUTHORING_RULES.md).
 ## 0. One-time setup
 
 ```bash
+make aif-build   # builds cmd/aif and symlinks it onto PATH (uses sudo)
 aif setup
 ```
 
-Installs the Fabric tooling and generates the stack's own secrets. Run this
-once per machine. Everything below assumes it has already succeeded.
+`make aif-build` is the one raw `make` step there is no way around: `aif` is a
+Go program in `cmd/aif`, and this is what compiles it and puts it on your
+PATH. `aif setup` then installs the Fabric tooling and generates the stack's
+own secrets. Run both once per machine. Everything below assumes it has already succeeded.
 
 **What you'll see:** `~/fabric-tools/bin` populated with the Fabric CLI
 tools, and two new gitignored files — `oauth/.env` (Keycloak admin + demo
@@ -60,8 +63,9 @@ instead of writing new ones:
 **What "policy files" actually means here, concretely: usually no new
 file at all.** The two things an existing system's rules become —
 `_param_limits` (numeric bounds) and `_delegate_allowlist` (who may
-delegate to whom) — are entries you add to two maps that already exist,
-empty, in `policy/gateway.rego`. You are not authoring Rego from scratch
+delegate to whom) — are entries you add to two maps that already exist
+in `policy/gateway.rego` — `_delegate_allowlist` empty, `_param_limits`
+carrying two worked entries as examples of the shape. You are not authoring Rego from scratch
 for the common case; you're pasting a block into a map. A genuinely new
 `.rego` file is only needed for a constraint neither map can express (a
 non-numeric check, a comparison between two parameters) — rare, and
@@ -280,8 +284,10 @@ covers it, zero Rego required.
 ### Constraining a parameter's value — `_param_limits`
 
 "May set a value, but not above 10" needs one entry in an existing map,
-`policy/gateway.rego`'s `_param_limits` (ships empty — this is a framework
-file, not deployment config):
+`policy/gateway.rego`'s `_param_limits` (ships with two worked entries,
+`k8s.get_pod_logs.tailLines` 1–2000 and `scale_service.replicas` 1–8 — an
+action absent from the map has no parameter constraint, so neither affects
+your own actions):
 
 ```rego
 _param_limits := {
@@ -318,9 +324,11 @@ parameters it dropped and why.
 ### Restricting which agents a supervisor may delegate to — `_delegate_allowlist`
 
 A supervisor-style agent can claim it's acting on behalf of another named
-agent (`X-Delegated-By`, sent by the SDK). `_delegate_allowlist` maps a
-delegating agent's name to the names it may delegate to (ships empty, same
-reasoning as `_param_limits`):
+agent (`X-Delegated-By`, set by the caller — neither SDK adds it
+automatically, so pass it explicitly, e.g.
+`agent.call(tool, body, headers={"X-Delegated-By": "<parent>"})`). `_delegate_allowlist` maps a
+delegating agent's name to the names it may delegate to (ships empty — same
+framework-file reasoning as `_param_limits`):
 
 ```rego
 _delegate_allowlist := {

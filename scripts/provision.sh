@@ -438,7 +438,7 @@ print_final_summary() {
   printf "  ${BOLD}│${NC}    1. source agents/provisioned/<name>/agent.env%19s${BOLD}│${NC}\n" ""
   printf "  ${BOLD}│${NC}    2. Use AGENT_CLIENT_ID + AGENT_CLIENT_SECRET for DPoP token%5s${BOLD}│${NC}\n" ""
   printf "  ${BOLD}│${NC}    3. Use AGENT_CERT_PATH + AGENT_KEY_PATH for mTLS%16s${BOLD}│${NC}\n" ""
-  printf "  ${BOLD}│${NC}    4. Send to gateway:  Authorization: DPoP <token>%15s${BOLD}│${NC}\n" ""
+  printf "  ${BOLD}│${NC}    4. Send to gateway:  Authorization: Bearer <token>%13s${BOLD}│${NC}\n" ""
   printf "  ${BOLD}└─────────────────────────────────────────────────────────────────┘${NC}\n"
   printf "\n"
 }

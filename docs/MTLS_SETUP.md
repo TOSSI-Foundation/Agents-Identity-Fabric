@@ -94,7 +94,7 @@ Behaviour:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DOWNSTREAM_URL` | `http://localhost:8181` | Use `https://` to enable TLS to the tool server |
+| `DOWNSTREAM_URL` | `http://localhost:8181` (the shipped `docker-compose.yml` sets `https://mcp-demo:8181`) | Use `https://` to enable TLS to the tool server |
 | `DOWNSTREAM_CLIENT_CERT` | *(unset)* | Client certificate the gateway presents |
 | `DOWNSTREAM_CLIENT_KEY` | *(unset)* | Its private key |
 | `DOWNSTREAM_CA` | *(unset)* | CA/cert used to verify the tool server. Omit to use system roots |

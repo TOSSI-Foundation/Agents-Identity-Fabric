@@ -44,10 +44,11 @@ func fileExists(p string) bool {
 // the server, which also only enforces mTLS when its own material is present.
 //
 // Env:
-//   AIF_IDENTITY_URL         override the base URL (default derives from certs)
-//   AIF_IDENTITY_CLIENT_CERT client cert PEM (CN=system-provisioner)
-//   AIF_IDENTITY_CLIENT_KEY  client key PEM
-//   AIF_IDENTITY_CA          CA that signed the identity-service server cert
+//
+//	AIF_IDENTITY_URL         override the base URL (default derives from certs)
+//	AIF_IDENTITY_CLIENT_CERT client cert PEM (CN=system-provisioner)
+//	AIF_IDENTITY_CLIENT_KEY  client key PEM
+//	AIF_IDENTITY_CA          CA that signed the identity-service server cert
 func identityBaseURL(root string) string {
 	if v := os.Getenv("AIF_IDENTITY_URL"); v != "" {
 		return v

@@ -405,7 +405,7 @@ func TestGetChainInfo_ExpiredAncestorInvalidatesChild(t *testing.T) {
 	assert.False(t, valid, "a child must not outlive its parent's grant")
 }
 
-// TestValidateChain_TimezoneOffsetExpiry is a regression test for the Prompt 8
+// TestValidateChain_TimezoneOffsetExpiry is a regression test for the
 // security fix: expiry is parsed with time.Parse and compared with .After() instead
 // of a lexicographic string comparison. A future expiry expressed with a numeric
 // timezone offset (e.g. +05:30, not "Z") must be recognised as in-window.

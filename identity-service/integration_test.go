@@ -2,7 +2,7 @@
 
 package main
 
-// Integration test — requires live Fabric network from Prompt 1.
+// Integration test — requires the live Fabric network (`make up`).
 //
 // Prerequisites:
 //   1. scripts/network-up.sh already run (peers + orderer + CAs running)

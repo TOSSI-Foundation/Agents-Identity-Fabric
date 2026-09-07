@@ -63,7 +63,7 @@ https://github.com/hyperledger/fabric/releases/tag/v2.5.16
 
 | Fabric Version | Fabric CA Version | Go Version (chaincode) |
 |----------------|--------------------|-------------------------|
-| 2.5.16         | 1.5.21             | 1.21.x                  |
+| 2.5.16         | 1.5.21             | 1.26.x                  |
 
 All images are from Docker Hub under the `hyperledger` namespace.
 Alpine-based; no additional OS packages required beyond what's in the official images.

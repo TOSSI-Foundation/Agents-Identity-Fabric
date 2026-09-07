@@ -116,7 +116,7 @@ printf "Gateway cache TTL        : %ds (hardcoded in gateway/config.go)\n" "$GAT
 printf "Worst-case propagation   : %.2fs\n" "$WORST_CASE_S"
 echo ""
 if (( $(echo "$WORST_CASE_S < 30" | bc -l) )); then
-  echo "[PASS] Worst-case propagation (${WORST_CASE_S}s) is under the 30s target from context.txt."
+  echo "[PASS] Worst-case propagation (${WORST_CASE_S}s) is under the 30s target."
 else
   echo "[WARN] Worst-case propagation (${WORST_CASE_S}s) EXCEEDS 30s target."
   echo "       Consider reducing HLFCacheTTL in gateway/config.go."

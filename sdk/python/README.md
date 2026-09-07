@@ -40,8 +40,8 @@ sidecar below is only for callers that can't easily do mTLS/DPoP at all,
 e.g. non-Python). One `AIFAgent` per agent identity, constructed once and
 reused, is enough even if several agents run in the same process — each
 carries its own cert/token/gateway URL from its own `agent.env`, independent
-of the others. See `docs/DEPLOYMENT.md`'s "Already have an existing
-multi-agent system?" section for the rest of the migration (copying in
+of the others. See `docs/DEPLOYMENT.md`'s "Already have agents, a tool
+server, or a policy file? Start here." section for the rest of the migration (copying in
 agent manifests, converting parameter rules, tool routing).
 
 ---
@@ -221,9 +221,8 @@ tool-wiring differs; the `aif.call(...)` line is identical.
 ## Tests
 
 ```bash
-cd sdk/python && source .venv/bin/activate
-pip install pytest
-pytest -q                       # 26 offline unit tests (crypto, config, token, client)
+cd sdk/python && pip install -e '.[dev]'
+pytest -q                       # 31 offline unit tests (crypto, config, token, client, MCP adapter + bridge)
 ```
 
 The offline tests reproduce, client-side, exactly what `gateway/dpop.go`

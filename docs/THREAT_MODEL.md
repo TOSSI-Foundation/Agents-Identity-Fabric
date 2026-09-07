@@ -5,7 +5,9 @@
 > the gateway's Fabric-issued certificate, with the CN pinned. What §3 describes as a
 > requirement the deployment must satisfy is now a property the software provides;
 > the network-policy manifests remain valid defence in depth. Verified by
-> `tests/verify-mtls.sh` (4/4) — including that a valid agent certificate is refused.
+> `tests/verify-mtls.sh` — including that a valid agent certificate is refused
+> (that third case is skipped unless `test-agent-allow` has been provisioned;
+> see docs/QUICKSTART.md).
 > Configuration: [`MTLS_SETUP.md`](MTLS_SETUP.md). The direct-to-MCP bypass listed
 > under "threats NOT addressed" is closed for the tool server shipped here; a
 > third-party MCP server must implement the same check.
@@ -13,8 +15,8 @@
 This document answers the question a security reviewer asks first about a
 fail-closed system: closed against what, and where is the boundary? It does
 not re-derive the pipeline — see [`README.md`](../README.md) for the 5-check
-overview and [`context/context.txt`](../context/context.txt) for full build
-history and open gaps. This document's job is narrower: state what the system
+overview and [`CHANGELOG.md`](../CHANGELOG.md) for build history and open
+gaps. This document's job is narrower: state what the system
 trusts, what it doesn't, what the deployment must guarantee for the
 fail-closed claim to mean anything, and where that claim currently ends.
 
@@ -22,9 +24,9 @@ The structure mirrors SEB (arXiv:2606.20520v2) §3 and §9.2: trusted
 components, untrusted components, and explicit deployment assumptions, stated
 as requirements rather than guarantees the code provides on its own.
 
-`context/context.txt:538-539` already says this plainly: "No formal threat model
-/ red team / pentest done yet — architecture reasoned, not yet attacked."
-This document is that first pass. It is a paper exercise — nothing in it was
+No formal threat model, red-team exercise or pentest has been done on this
+system: the architecture has been reasoned about, not attacked. This document
+is that first pass. It is a paper exercise — nothing in it was
 validated against a running stack (see the note at the end of §3 and the
 [Verification status](#verification-status) section).
 
@@ -82,14 +84,15 @@ this one MSP identity being held only by trusted operators.
 
 **The provisioner identity the gateway uses to query the ledger.** This is
 the same SecurityOrgMSP identity above, not a separately-scoped one. As
-deployed, `gateway/config.go:65-68` and `identity-service/config.go:41`
+deployed, `gateway/config.go:97-100` and `identity-service/config.go:63-64`
 default to the identical keypair
 (`identity-service/keystore/provisioner-{cert,key}.pem`), and
-`docker-compose.yml:79,115` mounts that same host directory read-only into
-both the `identity-service` and `gateway` containers. The gateway code only
+`docker-compose.yml` mounts that same host directory read-only into both the
+`identity-service` and `gateway` containers (`./identity-service/keystore:/app/keystore:ro`
+in each service's `volumes:`). The gateway code only
 ever calls `EvaluateWithContext` — never `Submit` — for `GetAgent`,
 `CheckRevocationStatus`, and `GetChainInfo`
-(`gateway/fabric.go:230,251,302`). But that restraint is a client-side
+(`gateway/fabric.go:236,257,308`). But that restraint is a client-side
 choice, not a permission the peer enforces separately from MSP membership:
 Fabric's chaincode checks only `ctx.GetClientIdentity().GetMSPID() ==
 "SecurityOrgMSP"`, not which service is calling or whether the call is
@@ -100,7 +103,8 @@ would still not fix it without chaincode-level ACLs finer than "any
 SecurityOrgMSP member," since that's the only gate that exists today.
 
 **The OPA policy bundle.** Loaded once at startup from `OPA_BUNDLE_PATH`
-(`gateway/opa.go:28-73`, mounted read-only at `docker-compose.yml:117`) and
+(`gateway/opa.go:28-73`, mounted read-only by the gateway service's
+`./policy:/app/policy:ro` volume in `docker-compose.yml`) and
 reused as a `PreparedEvalQuery` for every request. If the bundle on disk is
 swapped — e.g., `default allow := false` in `policy/gateway.rego:6` replaced
 with `true` — Check 5 passes unconditionally regardless of scope, ledger
@@ -130,26 +134,27 @@ ledger state it can currently produce — nothing more.
 inspect or sanitize the body. That is out of scope for an authorization
 gateway — see §5 on semantic safety.
 
-**All inbound headers.** Made explicit by `gateway/checker.go:258-263`:
+**All inbound headers.** Made explicit by `gateway/checker.go:474-478`:
 immediately before injecting the gateway-verified identity headers, the code
-`Del`s the same five header names (`X-Human-Sub`, `X-Agent-DID`,
-`X-Agent-Scope`, `X-Delegation-Depth`, `X-HLF-Verified`) from the *inbound*
-request first:
+`Del`s six header names from the *inbound* request first — the five it is
+about to set (`X-Human-Sub`, `X-Agent-DID`, `X-Agent-Scope`,
+`X-Delegation-Depth`, `X-HLF-Verified`) plus `X-Delegated-By`, which is
+consumed by the policy and never forwarded:
 
 ```go
 // Explicitly delete any incoming spoofed gateway trust headers before setting
 // our own. Header.Set replaces, but explicit Del is defensively clearer and
 // prevents any multi-value header confusion.
-for _, h := range []string{"X-Human-Sub", "X-Agent-DID", "X-Agent-Scope", "X-Delegation-Depth", "X-HLF-Verified"} {
+for _, h := range []string{"X-Human-Sub", "X-Agent-DID", "X-Agent-Scope", "X-Delegation-Depth", "X-HLF-Verified", "X-Delegated-By"} {
     forwardReq.Header.Del(h)
 }
 ```
 
-`Header.Set` two lines later would already overwrite these — the `Del` is
+`Header.Set` a few lines later would already overwrite the five it sets — the `Del` is
 defense in depth against a bug or refactor reordering that overwrite away.
 Nothing that arrives on the wire under these names is trusted; only the
 values the gateway itself derived from checks 1–5 are forwarded
-(`checker.go:272-276`).
+(`checker.go:484-488`).
 
 **The downstream MCP server's own logic.** `README.md` states mcp-demo
 "contains zero auth logic." It reads the forwarded headers and trusts them
@@ -177,7 +182,7 @@ no code path in `mcp-demo` that would notice or object.
 
 **This assumption holds today in the repo's own `docker-compose.yml`, with
 one residual gap.** `mcp-demo` publishes no port to the host — there is no
-`ports:` entry for it (`docker-compose.yml:138-168`), and the comment
+`ports:` entry for it (the `mcp-demo` service block in `docker-compose.yml`), and the comment
 directly above the service block states why: publishing 8181 "would let
 anything that can reach this machine skip all 5 gateway checks." So on a
 default `make up`, nothing outside the Docker network can reach `mcp-demo`
@@ -185,7 +190,7 @@ at all, and anything that does reach it must also present a
 Fabric-CA-issued client certificate pinned to the `system-provisioner` CN
 (§1, and [`MTLS_SETUP.md`](MTLS_SETUP.md)) — a plain network path is not
 enough to pass. The residual gap: `mcp-demo` is attached to `app_net`
-(`docker-compose.yml:162-163`), the same network as `keycloak` and
+(its `networks:` list in `docker-compose.yml`), the same network as `keycloak` and
 `identity-service`, so either of those containers, if compromised, has
 network reachability to `mcp-demo:8181` — reachability the mTLS + CN pin
 above still refuses to turn into access, but a deployment that wants
@@ -206,9 +211,17 @@ still close it. See the snippets below.
   services (the gateway and identity-service), never from agent-facing or
   downstream-tool networks.** In the current compose file this is only
   partially true: `keycloak` sits on `app_net` alongside `mcp-demo`
-  (`docker-compose.yml:44-45,134-135`), so an agent-facing/downstream
+  (both services' `networks:` lists in `docker-compose.yml`), so an agent-facing/downstream
   compromise has a network path to Keycloak that this requirement is meant
   to close.
+- **The Fabric peers hold the host's Docker socket.** `network/docker-compose-net.yml`
+  bind-mounts `/var/run/docker.sock` into all three peer containers and the
+  `cli` container (lines 97, 146, 195, 236). This is a Hyperledger Fabric
+  requirement — the peer builds and launches each chaincode as its own Docker
+  container — but access to that socket is root-equivalent on the host. It sits
+  outside AIF's trust boundary: the Fabric network is a §1 trusted component,
+  and a deployment that cannot accept host-root-equivalent peers should run
+  Fabric with an external chaincode builder instead of the Docker one.
 - **TLS 1.3 is the floor for inbound mTLS.** Enforced in code —
   `gateway/mtls.go:45` sets `MinVersion: tls.VersionTLS13` specifically
   because the hybrid ML-KEM key agreement Go 1.24+ negotiates by default is
@@ -298,14 +311,14 @@ pipeline in general.
 
 | Threat | Addressed by |
 |---|---|
-| Stolen bearer token without the DPoP key | Check 2 verifies the DPoP proof's signature against its embedded JWK (`gateway/dpop.go:111-120`); Check 3 then requires that key's thumbprint to match the token's `cnf.jkt` (`gateway/jwt.go:105-113`). Holding the token alone doesn't produce a valid proof, and a proof signed with a *different* key fails the `cnf.jkt` match even if forged. Check 2 also requires the proof's `ath` claim to equal the SHA-256 of the presented token (`gateway/dpop.go:172-196`, RFC 9449 §4.2), so a captured proof cannot be re-presented with a *different* token bound to the same key — the case `cnf.jkt` alone cannot catch. |
-| Replayed DPoP proof | Check 2's `jti` uniqueness check: `gateway/dpop.go:160-168` rejects any `jti` already present in the replay cache. Scoped to a single instance — see §5. |
-| Certificate without ledger registration | Check 4 calls `agentregistry.GetAgent` (`gateway/fabric.go:230-234`); an unregistered DID returns `"agent %s not found"` (`chaincode/agentregistry/agentregistry.go:98-100`), which propagates as a Check 4 error and denies (`gateway/checker.go:196-205`). |
-| Forged delegation depth | `RecordDelegation` takes no `depth` parameter at all — depth is the *return value*, derived from the parent edge or rooted at 1 for a human (`chaincode/delegationchain/delegationchain.go:173,234-261`). `DelegationEdge.Depth` is documented as "DERIVED on-chain. Never accepted from the caller." (`delegationchain.go:35`). The gateway forwards only what `GetChainInfo` recomputes on every call (`gateway/fabric.go:290-296`), never a client-supplied number. |
-| Scope escalation via sub-delegation | Enforced twice: at mint, `isSubset(scopeTokens, parent.Scope)` rejects a child requesting more than its parent holds (`delegationchain.go:247-250`); at verify time, `resolveChain` re-intersects scope down the whole chain on every call (`delegationchain.go:404`), so a parent's later narrowing is inherited immediately. OPA's `ledger_scope_match` rule then requires the ledger-derived scope independently of the token's own `scope` claim, with no absent-field bypass (`policy/gateway.rego:45-48`). |
-| Revoked agent still holding a valid (unexpired, active) token | Check 4 queries `RevocationMgr.CheckRevocationStatus` independently of `agentregistry`'s status field (`gateway/fabric.go:245-269`) — this runs *after* Check 3's introspection already said the token is active. A still-active token cannot get past a `RevocationMgr` revocation. |
-| The partial-write race between RevocationMgr and agentregistry | Documented and handled at `gateway/fabric.go:245-250`: `RevokeAgent` commits to RevocationMgr first, then `UpdateAgentStatus` flips `agentregistry` to `"revoked"` second; if that second write fails, `agentregistry` still reads `"active"`. Check 4 queries RevocationMgr regardless of what `agentregistry` says (`fabric.go:251-269`), so the authoritative source wins even mid-race. |
-| Inbound `X-Agent-DID` (and sibling header) spoofing | `gateway/checker.go:258-263` explicitly `Del`s all five trust headers from the inbound request before `checker.go:272-276` sets them from verified pipeline state only. See §2 for the full explanation of why the `Del` exists even though `Set` would already overwrite. |
+| Stolen bearer token without the DPoP key | Check 2 verifies the DPoP proof's signature against its embedded JWK (`gateway/dpop.go:114-123`); Check 3 then requires that key's thumbprint to match the token's `cnf.jkt` (`gateway/jwt.go:108-115`). Holding the token alone doesn't produce a valid proof, and a proof signed with a *different* key fails the `cnf.jkt` match even if forged. Check 2 also requires the proof's `ath` claim to equal the SHA-256 of the presented token (`gateway/dpop.go:185-197`, RFC 9449 §4.2), so a captured proof cannot be re-presented with a *different* token bound to the same key — the case `cnf.jkt` alone cannot catch. |
+| Replayed DPoP proof | Check 2's `jti` uniqueness check: `gateway/dpop.go:167-171` rejects any `jti` already present in the replay cache. Scoped to a single instance — see §5. |
+| Certificate without ledger registration | Check 4 calls `agentregistry.GetAgent` (`gateway/fabric.go:233-240`); an unregistered DID returns `"agent %s not found"` (`chaincode/agentregistry/agentregistry.go:98-100`), which propagates as a Check 4 error and denies (`gateway/checker.go:363-372`). |
+| Forged delegation depth | `RecordDelegation` takes no `depth` parameter at all — depth is the *return value*, derived from the parent edge or rooted at 1 for a human (`chaincode/delegationchain/delegationchain.go:173,234-261`). `DelegationEdge.Depth` is documented as "DERIVED on-chain. Never accepted from the caller." (`delegationchain.go:35`). The gateway forwards only what `GetChainInfo` recomputes on every call (`gateway/fabric.go:298-308`), never a client-supplied number. |
+| Scope escalation via sub-delegation | Enforced twice: at mint, `isSubset(scopeTokens, parent.Scope)` rejects a child requesting more than its parent holds (`delegationchain.go:247-250`); at verify time, `resolveChain` re-intersects scope down the whole chain on every call (`delegationchain.go:404`), so a parent's later narrowing is inherited immediately. OPA's `ledger_scope_match` rule then requires the ledger-derived scope independently of the token's own `scope` claim, with no absent-field bypass (`policy/gateway.rego:47-50`). |
+| Revoked agent still holding a valid (unexpired, active) token | Check 4 queries `RevocationMgr.CheckRevocationStatus` independently of `agentregistry`'s status field (`gateway/fabric.go:251-275`) — this runs *after* Check 3's introspection already said the token is active. A still-active token cannot get past a `RevocationMgr` revocation. |
+| The partial-write race between RevocationMgr and agentregistry | Documented and handled at `gateway/fabric.go:251-256`: `RevokeAgent` commits to RevocationMgr first, then `UpdateAgentStatus` flips `agentregistry` to `"revoked"` second; if that second write fails, `agentregistry` still reads `"active"`. Check 4 queries RevocationMgr regardless of what `agentregistry` says (`fabric.go:257-275`), so the authoritative source wins even mid-race. |
+| Inbound `X-Agent-DID` (and sibling header) spoofing | `gateway/checker.go:474-478` explicitly `Del`s all six trust headers from the inbound request before `checker.go:484-488` sets the five it forwards from verified pipeline state only. See §2 for the full explanation of why the `Del` exists even though `Set` would already overwrite. |
 
 ---
 
@@ -384,7 +397,7 @@ the port skips every one of the 5 checks.
 in-memory `sync.Map`, scoped to a single process:
 
 ```go
-// gateway/dpop.go:273-276
+// gateway/dpop.go:274-277
 type jtiCache struct {
     m   sync.Map
     ttl time.Duration
@@ -400,22 +413,26 @@ horizontally-scaled deployment.** The gateway is currently single-instance
 (see below), so this is latent rather than active today, but it is not fixed
 by adding replicas later — it gets worse.
 
-**Revocation is not instantaneous.** `gateway/fabric.go:216-219` returns a
+**Revocation is not instantaneous.** `gateway/fabric.go:221-224` returns a
 cached `FabricResult` on a cache hit, skipping all three ledger queries —
 including the RevocationMgr check — entirely:
 
 ```go
-// gateway/fabric.go:215-219
+// gateway/fabric.go:215-224
 func (f *fabricCheck) Check(ctx context.Context, agentDID string) (*FabricResult, error) {
     // ── Cache hit path (TTL not expired) ─────────────────────────────────────
     if res, ok := f.cache.get(agentDID); ok {
+        observeAnchorQuery("hit")
         return res, nil
     }
 ```
 
-The cache TTL is `HLFCacheTTL`, hardcoded to 25 seconds
-(`gateway/config.go:83`: `HLFCacheTTL: 25 * time.Second, // < 30s
-revocation-propagation target`). Worst-case propagation for a revocation
+The cache TTL is `HLFCacheTTL`, which defaults to 25 seconds and is
+overridable per deployment via the `HLF_CACHE_TTL` environment variable
+(`gateway/config.go:118`: `HLFCacheTTL: envDuration("HLF_CACHE_TTL", 25*time.Second)`;
+`docker-compose.yml` wires it through as `HLF_CACHE_TTL: "${HLF_CACHE_TTL-25s}"`).
+Setting it to `0s` disables the cache entirely and queries the ledger on every
+request. Worst-case propagation for a revocation
 already committed to the ledger is therefore **ledger-confirmation time plus
 up to 25 seconds** before every gateway instance's cache reflects it. This
 matches the number `README.md` states ("targeting under 30 seconds total")
@@ -454,7 +471,7 @@ theoretical one.
 | Threat not addressed | Realistic consequence |
 |---|---|
 | Direct-to-MCP bypass | Full access to every tool `mcp-demo` exposes, with **no** identity attribution at all — worse than a mis-scoped agent, since there is no scope limitation and no `X-Human-Sub`/`X-Agent-DID` audit trail (`mcp-demo` trusts whatever headers arrive, per §2). |
-| DPoP replay across gateway replicas | One extra authenticated call per additional replica, per captured `(token, proof)` pair, until the proof ages past `DPoPMaxAge` (60s, `gateway/config.go:84`). Bounded, but real, and it scales with replica count — the opposite of what adding replicas is supposed to do for reliability. |
+| DPoP replay across gateway replicas | One extra authenticated call per additional replica, per captured `(token, proof)` pair, until the proof ages past `DPoPMaxAge` (60s default, `gateway/config.go:119`). Bounded, but real, and it scales with replica count — the opposite of what adding replicas is supposed to do for reliability. |
 | Revocation not instantaneous | Continued access for up to ledger-confirm time + 25s after an operator revokes an agent. A bounded window, not indefinite — but not zero, and every gateway instance independently re-derives its own 25s window from its own cache. |
 | Semantic safety out of scope | An in-scope, correctly-authorized agent can still request something harmful or wrong; the gateway allows it, because authorization is not the same guarantee as safety. |
 | Compromise of any §1 trusted component | Full, targeted bypass of whatever that component backs — e.g., Fabric CA compromise mints any identity; OPA bundle compromise skips Check 5 outright; SecurityOrgMSP compromise rewrites ledger truth (register, revoke, un-revoke) directly. |
@@ -491,14 +508,11 @@ theoretical one.
 > below, which is otherwise left as written since it's still an accurate
 > record of what was true when it was written.
 
-Nothing in this document was confirmed against a running stack. No Docker is
-available in the environment this document was written in, and neither of
-the two most recent `docs/PROJECT_LOG.md` entries this document draws from
-(`[PAPER-A]`, `[PAPER-B]`, both 2026-08-01) were verified live either — both
-explicitly note "No Docker in the current environment" and list `make e2e`
-and a live TLS 1.3 handshake as unrun. Every file:line reference above was
+Nothing in this document was confirmed against a running stack. No Docker was
+available in the environment this document was written in, so neither `make
+e2e` nor a live TLS 1.3 handshake had been run at the time of writing. Every file:line reference above was
 checked by reading the source directly; every behavioral claim about what
 the code does (not what it will do under load, under a live network, or
 under concurrent replicas) is grounded in that reading, not in a test run.
 Treat this as a reviewed architecture, not an attacked one — which is
-exactly the gap `context/context.txt:538-539` names.
+exactly the gap named at the top of this document.

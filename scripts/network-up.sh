@@ -68,7 +68,7 @@ normalize_org_perms "${NETWORK_DIR}/organizations"
 # issued cert is incoherent — the CA still believes peer0/admin are registered,
 # so the register calls in section 4 fail with "Identity 'peer0' is already
 # registered", and any cert that did get issued would chain to the previous
-# run's root. docs/RESULTS.md "Bugs found by running it" records stale material
+# run's root. A real bring-up once had stale material
 # here masking a CA bootstrap failure, which is the same hazard.
 rm -rf "${NETWORK_DIR}/organizations/peerOrganizations" \
        "${NETWORK_DIR}/organizations/ordererOrganizations" \
@@ -592,7 +592,7 @@ echo "[INFO] Creating channel and joining peers..."
 # The gateway and mcp-demo containers run non-root and must read the CA trust
 # anchor under organizations/fabric-ca/. Folding this in here replaces the
 # manual post-fabric-up chmod documented in docs/MTLS_SETUP.md "Troubleshooting"
-# — see docs/RESULTS.md "Bugs found by running it".
+# — a hazard seen in a real bring-up.
 normalize_org_perms "${NETWORK_DIR}/organizations"
 
 echo ""

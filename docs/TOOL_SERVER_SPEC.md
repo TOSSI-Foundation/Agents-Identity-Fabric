@@ -12,7 +12,8 @@ ever bypasses the gateway (`docs/THREAT_MODEL.md` §3).
 
 ## Headers you will never see
 
-`Authorization`, `DPoP`, any `X-Forwarded-*` -- stripped before forwarding.
+`Authorization`, `DPoP`, `X-Delegated-By`, any `X-Forwarded-*` -- stripped
+before forwarding, along with any inbound copy of the five headers above.
 
 ## Body limit
 
@@ -30,12 +31,15 @@ the matching tool name, once `TOOL_ROUTES_PATH` points the gateway at it. One
 backend per deployment (`DOWNSTREAM_URL`) still works if you never touch that
 file.
 
-## mTLS (optional, recommended for production)
+## mTLS (on by default in the shipped stack)
 
-Gateway-side config only (`DOWNSTREAM_CLIENT_CERT`/`KEY`/`CA`) -- if you want
-"only the gateway can reach me" enforced at the TLS handshake rather than
-assumed by network topology, terminate TLS yourself and require+verify a
-client cert. `mcp-demo/main.go` is the reference implementation.
+`make up` generates the material and turns mutual TLS on, so "only the gateway
+can reach me" is enforced at the TLS handshake rather than assumed from network
+topology. Both sides are configured: the gateway presents
+`DOWNSTREAM_CLIENT_CERT`/`KEY` and verifies with `DOWNSTREAM_CA`; your server
+terminates TLS itself and must require+verify the client cert.
+`mcp-demo/main.go` is the reference implementation, and
+[`MTLS_SETUP.md`](MTLS_SETUP.md) is the full configuration reference.
 
 ## Minimal example (Python, stdlib only)
 
@@ -60,5 +64,8 @@ class Handler(BaseHTTPRequestHandler):
 ThreadingHTTPServer(("0.0.0.0", 8282), Handler).serve_forever()
 ```
 
-Full working reference (with `/health`, multiple actions, structured
-responses): `~/du-mcp-server/du_server.py`, built and tested this session.
+Full working reference in this repository (with `/health`, mTLS and structured
+responses): `mcp-demo/main.go`. To put a *real* MCP server behind the gateway
+instead of writing a tool endpoint by hand, see
+`sdk/python/aif_client/mcp_adapter.py`, which speaks this same contract on its
+front side and MCP `tools/call` on its back side.

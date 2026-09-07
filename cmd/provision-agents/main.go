@@ -4,13 +4,15 @@
 // agents/provisioned/<name>/ for each successfully provisioned agent.
 //
 // Usage:
-//   go run ./cmd/provision-agents/ [flags]
+//
+//	go run ./cmd/provision-agents/ [flags]
 //
 // Flags:
-//   --agents-dir    directory containing *.yaml manifests  (default: "agents/")
-//   --reprovision   revoke + recreate agents that already exist
-//   --root          repo root for resolving relative paths  (default: ".")
-//   --tool-endpoints path to mcp-tool-endpoints.yaml       (default: "config/mcp-tool-endpoints.yaml")
+//
+//	--agents-dir    directory containing *.yaml manifests  (default: "agents/")
+//	--reprovision   revoke + recreate agents that already exist
+//	--root          repo root for resolving relative paths  (default: ".")
+//	--tool-endpoints path to tool-endpoints.yaml           (default: "cmd/provision-agents/tool-endpoints.yaml")
 package main
 
 import (
@@ -451,16 +453,16 @@ func deleteKcClient(cfg appConfig, uuid string) error {
 // its existing UUID without error (idempotent).
 func createKcClient(cfg appConfig, m *Manifest) (string, bool, error) {
 	payload := map[string]interface{}{
-		"clientId":                   m.Name,
-		"name":                       m.DisplayName,
-		"enabled":                    true,
-		"serviceAccountsEnabled":     true,
-		"publicClient":               false,
-		"standardFlowEnabled":        false,
-		"implicitFlowEnabled":        false,
-		"directAccessGrantsEnabled":  false,
-		"protocol":                   "openid-connect",
-		"fullScopeAllowed":           false,
+		"clientId":                  m.Name,
+		"name":                      m.DisplayName,
+		"enabled":                   true,
+		"serviceAccountsEnabled":    true,
+		"publicClient":              false,
+		"standardFlowEnabled":       false,
+		"implicitFlowEnabled":       false,
+		"directAccessGrantsEnabled": false,
+		"protocol":                  "openid-connect",
+		"fullScopeAllowed":          false,
 		"attributes": map[string]string{
 			"dpop_bound_access_tokens": "true",
 		},

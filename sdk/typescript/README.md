@@ -25,7 +25,7 @@ Node's own `crypto`/`https` instead of `cryptography`/`httpx`.
 
 **Zero runtime dependencies.** Everything — mTLS (`node:https`), ECDSA P-256
 signing (`node:crypto`), base64url (`Buffer`) — is Node's own standard
-library. Nothing to audit beyond this package's own ~350 lines.
+library. Nothing to audit beyond this package's own ~640 lines of `src/`.
 
 ---
 

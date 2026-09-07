@@ -2,7 +2,7 @@
 
 // Package scripts — FULL-STACK end-to-end test of the 5-check trust gateway.
 //
-// This is the authoritative full-stack test referenced since Prompt 6. Unlike the
+// This is the authoritative full-stack test. Unlike the
 // --no-dpop bash script (which hits the MCP server directly and only exercises its
 // header validation), this test drives the REAL gateway path:
 //
@@ -44,7 +44,7 @@
 //	cd scripts && go test -tags e2e -run TestE2EGatewayMatrix -timeout 180s
 //
 // Key material returned by identity-service is held in memory only and never
-// written to /tmp (Prompt 10 hygiene note).
+// written to /tmp.
 package scripts
 
 import (
@@ -213,7 +213,7 @@ func mtlsClient(t *testing.T, certPEM, keyPEM string) *http.Client {
 	} else if os.Getenv("E2E_INSECURE") == "1" {
 		// Test-only: accept the gateway's dev self-signed server cert. Gated behind
 		// an explicit env flag so it can never be the default. NOT used by any
-		// production code path. (Documented in docs/PROJECT_LOG.md [PROMPT 10].)
+		// production code path.
 		tlsCfg.InsecureSkipVerify = true
 	}
 	return &http.Client{

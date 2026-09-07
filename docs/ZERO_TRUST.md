@@ -48,8 +48,8 @@ Against the seven tenets of SP 800-207 §2.1.
 |---|---|---|---|
 | 1 | All data sources and computing services are treated as resources | **Met** | The MCP tool server is the protected resource, and since 2026-08-04 it refuses any connection not presenting the gateway's Fabric-issued certificate. See §5.1 |
 | 2 | All communication is secured regardless of network location | **Met** | mTLS with `RequireAndVerifyClientCert` (`gateway/mtls.go:41`), TLS 1.3 floor (`:45`), full chain verification against the Fabric CA root (`:75`), DPoP sender-constrained tokens (RFC 9449). No path grants trust by network position |
-| 3 | Access granted on a per-session basis | **Exceeded** | Verification is per-**request**, not per-session. Every call re-runs all five checks (`gateway/checker.go:207`). There is no session object to reuse |
-| 4 | Access determined by dynamic policy including observable state | **Partial** | Policy consumes identity, token entitlement, ledger-derived delegation depth and effective scope, chain expiry, and request parameters (`gateway/checker.go:291`). It consumes no behavioural, environmental, or asset-state attributes. See §5.3 |
+| 3 | Access granted on a per-session basis | **Exceeded** | Verification is per-**request**, not per-session. Every call re-runs all five checks (`gateway/checker.go:299`). There is no session object to reuse |
+| 4 | Access determined by dynamic policy including observable state | **Partial** | Policy consumes identity, token entitlement, ledger-derived delegation depth and effective scope, chain expiry, and request parameters (`gateway/checker.go:393-410`). It consumes no behavioural, environmental, or asset-state attributes. See §5.3 |
 | 5 | The enterprise monitors the integrity and security posture of all assets | **Not met** | There is no attestation of the agent runtime or its host. A certificate proves identity, never health. See §5.4 |
 | 6 | Authentication and authorization are dynamic and strictly enforced before access | **Partial** | Strictly enforced and fail-closed — every error path returns before the proxy call, and `default allow := false` (`policy/gateway.rego:6`) means an undefined rule denies. But a cache hit (`gateway/fabric.go:221`) skips the revocation query for up to `HLFCacheTTL`. See §5.2 |
 | 7 | Collect state and use it to improve security posture | **Partial** | Per-check latency histograms, outcome counters, and ECDSA-signed decision records on every allow and deny (`gateway/decision.go:116`); an allow whose record cannot be signed is refused rather than proxied (`gateway/checker.go:444-454`). Nothing yet consumes them to adapt policy — the loop is open |
@@ -65,7 +65,7 @@ SP 800-207 §3.1's logical components, mapped to what actually exists:
 | SP 800-207 component | This system | Notes |
 |---|---|---|
 | Policy Enforcement Point (PEP) | The trust gateway | Reverse proxy, but the tool server now rejects non-gateway principals — §5.1 |
-| Policy Engine (PE) | OPA | `policy/gateway.rego`; four required rules under a default-deny |
+| Policy Engine (PE) | OPA | `policy/gateway.rego`; six required rules under a default-deny |
 | Policy Administrator (PA) | The gateway's proxy stage | Establishes the connection only after the PE allows |
 | PKI | Fabric CA | Issues every agent certificate; the sole mTLS trust anchor |
 | ID management | Keycloak | OAuth 2.0 / OIDC, DPoP-bound tokens, introspection |
@@ -106,7 +106,7 @@ This system removes the assumption for the decision **inputs**:
   endorsement policy, so **no single member can unilaterally rewrite it**.
 
 The policy rule that makes this bite is `ledger_scope_match`
-(`policy/gateway.rego:46`), which — unlike the optional chain-expiry rule — has no
+(`policy/gateway.rego:47`), which — unlike the optional chain-expiry rule — has no
 "field absent, skip the check" branch. An absent or empty ledger scope denies. A
 skip branch there would make the ledger's authority optional and silently void the
 property.
@@ -121,9 +121,9 @@ single participant — which SP 800-207's own §5.1 identifies as a gap and does
 close.
 
 **The honest limit on the same claim:** the PE's *rules* remain single-authority.
-The Rego bundle loads from local disk, and `policy/BUNDLE_HASH.txt` detects
-tampering but does not prevent it or distribute trust. **Inputs are
-consensus-backed; policy is not.** Anchoring the bundle hash on-chain is the
+The Rego bundle loads from local disk, with no integrity check at load time —
+nothing detects or prevents a swapped bundle, and nothing distributes trust in
+it. **Inputs are consensus-backed; policy is not.** Anchoring the bundle hash on-chain is the
 obvious extension and is not built.
 
 ## 5. Where the claim ends
@@ -135,33 +135,39 @@ Stated as limitations, in descending order of how much a reviewer will care.
 SP 800-207 defines the PEP as the component that enables, monitors, and terminates
 connections between subject and resource. That presumes it cannot be routed around.
 
-Here it can be. The gateway is a reverse proxy in front of the MCP server, and
-`mcp-demo/main.go:177` is a plain `ListenAndServe` — no TLS, no client
-authentication. It grants access to anything that sends `X-HLF-Verified: true`
-(`:77`). The gateway strips and re-sets those headers on every forwarded request
-(`gateway/checker.go:352`) so a *client* cannot spoof them through the gateway, but
-that defence is irrelevant to a caller that never uses the gateway at all.
+Here it once could be. The gateway is a reverse proxy in front of the MCP
+server, and `mcp-demo` used to listen with a plain `ListenAndServe` — no TLS,
+no client authentication — granting access to anything that sent
+`X-HLF-Verified: true` (the check is still at `mcp-demo/main.go:194`; what
+changed is who can reach it). The gateway strips and re-sets those headers on
+every forwarded request (`gateway/checker.go:474-488`) so a *client* could never
+spoof them through the gateway, but that defence was irrelevant to a caller that
+never used the gateway at all.
 
-Access to the resource is therefore restricted by network topology — which is
-precisely the location-based trust Zero Trust exists to eliminate. Compose no
-longer publishes the port, but "the firewall prevents it" is a deployment control
-standing in for an architectural one.
+Access to the resource was therefore restricted by network topology — precisely
+the location-based trust Zero Trust exists to eliminate. Compose did not publish
+the port, but "the firewall prevents it" is a deployment control standing in for
+an architectural one.
 
 Contrast SEB, whose Theorem 1 requires bypass-impossibility and obtains it from
 SCPs, permission boundaries, and admission webhooks: target APIs *reject
 non-broker principals*. That is a stronger enforcement position and the paper
 should say so plainly rather than let a reviewer discover it.
 
-**FIXED.** Gateway→MCP mutual TLS is now implemented and on by default. The tool
-server requires a client certificate issued by the Fabric CA *and* pins the CN to
-the gateway's identity — chain verification alone would admit every agent
+**FIXED.** Gateway→MCP mutual TLS is now implemented and on by default —
+`mcp-demo/main.go:308` serves with `ListenAndServeTLS`, and the plain
+`ListenAndServe` at `:318` survives only as the fallback when no TLS material is
+configured. The tool server requires a client certificate issued by the Fabric CA
+*and* pins the CN to the gateway's identity — chain verification alone would admit every agent
 certificate. Bypass is cryptographically prevented rather than firewall-prevented,
 and the deployment assumption in `THREAT_MODEL.md` §3 is now an enforced property.
 
-Verified on the live stack (`tests/verify-mtls.sh`, 4/4): the plain-HTTP forged-header
+Verified on the live stack (`tests/verify-mtls.sh`): the plain-HTTP forged-header
 request that previously returned **HTTP 200** is refused; an HTTPS connection with no
 client certificate fails the handshake; and a genuine, currently-valid agent
-certificate is refused because its CN is not the gateway's. Configuration:
+certificate is refused because its CN is not the gateway's (that third case runs
+only once the `test-agent-allow` fixture has been provisioned; otherwise the
+script reports it as a skip). Configuration:
 [`MTLS_SETUP.md`](MTLS_SETUP.md).
 
 Tenet 1 and the enforcement half of tenet 6 therefore now hold at the software layer.
@@ -173,8 +179,8 @@ The residual limitation is narrower: this is enforced by the tool server we ship
 
 Tenet 6 requires authorization to be dynamic. A cache hit (`gateway/fabric.go:221`)
 returns without querying the ledger — including without querying revocation.
-Worst-case propagation is ledger-confirm time **plus** `HLFCacheTTL`, currently 25 s
-(`gateway/config.go:104`).
+Worst-case propagation is ledger-confirm time **plus** `HLFCacheTTL`, 25 s by
+default (`gateway/config.go:118`).
 
 For that window the system trusts a previous decision, which is the thing Zero
 Trust says not to do. The trade-off is deliberate and measured rather than hidden:
@@ -210,7 +216,7 @@ report exactly what a compromised agent chose to report.
 
 ### 5.5 Replay resistance is scoped to a single instance
 
-The DPoP `jti` cache is in-memory per gateway process (`gateway/dpop.go:27-29,273-276`).
+The DPoP `jti` cache is in-memory per gateway process (`gateway/dpop.go:30,274-277`).
 Correct at one instance; under HA the same proof replays successfully against a
 different replica. Tenet 3's per-request guarantee holds only for the
 single-instance deployment. Do not claim replay resistance unqualified.

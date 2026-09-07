@@ -112,9 +112,12 @@ add a rule of your own, add it to this list; a rule defined but not listed in
 
 ### What you're actually meant to edit
 
-Two maps, both **empty by default**. Empty means "no constraint" — the system
-works without touching either, and you populate them per deployment. Nothing
-else in the file is deployment config.
+Two maps you populate per deployment. `_delegate_allowlist` is **empty by
+default**; `_param_limits` ships with two worked entries
+(`k8s.get_pod_logs.tailLines` 1–2000 and `scale_service.replicas` 1–8) as
+examples of the shape. An action absent from `_param_limits` has no
+constraint, so the system works without touching either map. Nothing else in
+the file is deployment config.
 
 **`_param_limits`** — bound what a call *does*, not just which verb it is.
 Scope answers "may this agent approve payments?" It cannot answer "may this

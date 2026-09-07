@@ -44,8 +44,9 @@ Every AI agent request passes through a 5-check pipeline before reaching any too
 ## Install and run
 
 ```bash
-aif setup   # one-time: installs Fabric tooling, generates secrets
-aif up      # brings up Fabric, Keycloak, identity-service, the gateway
+make aif-build   # one-time: builds cmd/aif and symlinks it onto PATH (uses sudo)
+aif setup        # one-time: installs Fabric tooling, generates secrets
+aif up           # brings up Fabric, Keycloak, identity-service, the gateway
 ```
 
 Point it at your own tools — one line in a root `.env`, which you create
@@ -73,7 +74,8 @@ aif agent agents/my-agent.yaml    # issues an X.509 cert + Keycloak client
 Add `--yes` to provision without the confirmation prompt (CI, deploy
 scripts, anywhere without a TTY).
 
-`aif` is one binary in front of the `make`/`docker compose` underneath it —
+`aif` is one binary in front of the `make`/`docker compose` underneath it
+(`make aif-build` is what puts it on your PATH) —
 see `aif` with no arguments for the full command list, or
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#aif-command-reference) for what
 each one does and what it actually creates.
@@ -150,7 +152,7 @@ make monitoring-up      # Grafana → http://localhost:3000   Prometheus → htt
 Grafana opens with anonymous viewer access and one pre-loaded dashboard, **Agent Identity Fabric — Overview**, covering:
 
 - **Trust gateway** — pipeline throughput and latency (p50/p95/p99), denials broken down by which of the 5 checks failed, and per-check latency (mTLS/DPoP/JWT/Fabric/OPA) so a slowdown is attributable to a specific check.
-- **identity-service** — agent enrollment (cert + DID issuance) latency, broken into CA register / CA enroll / ledger write / wallet store sub-steps, plus enrolled/revoked counts.
+- **identity-service** — agent enrollment (cert + DID issuance) latency, broken into CA register / CA enroll / ledger write / wallet store sub-steps, plus enrolled/revoked counts. These panels ship empty: identity-service serves `/metrics` on the same control-plane listener as the rest of its API, which requires a client certificate, so the shipped `monitoring/prometheus.yml` does not scrape it — see the comment there for the two ways to wire it up.
 - **Keycloak** — request rate and average latency (native Quarkus metrics; `KC_METRICS_ENABLED=true`).
 - **Hyperledger Fabric** — orderer/peer node health and ledger height (native Fabric operations metrics — already enabled in `network/docker-compose-net.yml`, nothing extra to configure).
 
@@ -164,7 +166,7 @@ Config lives in `monitoring/` (`prometheus.yml` scrape targets, `grafana/provisi
 aif up                                              # Fabric + Keycloak + gateway + identity-service
 make monitoring-up                                  # Prometheus + Grafana
 aif agent agents/my-agent.yaml                       # issues real certs/tokens
-sdk/python/.venv/bin/python scripts/load-test-monitoring.py
+python3 scripts/load-test-monitoring.py             # after: pip install -e sdk/python
 ```
 
 `load-test-monitoring.py` uses the real `aif_client` SDK (real mTLS + DPoP + tokens, not mocked) to fire both in-scope calls (expect 200) and out-of-scope calls (expect 403) against your provisioned agents, plus calls against a revoked agent (expect 401), and separately creates + revokes a batch of throwaway agents directly against identity-service so the enrollment-latency histogram has a real sample size. Edit the constants at the top of the script (`IN_SCOPE_CALLS_PER_AGENT`, etc.) to change the volume, and the agent-name constants to match your own `agents/*.yaml`.
@@ -194,7 +196,7 @@ This is a working proof-of-concept. Before any real deployment:
 - **RFC 8693 delegation** — the `sub=human, act=agent` model is approximated via protocol mappers; full RFC 8693 requires a custom Keycloak SPI.
 - **Raft consensus** — single-node, crash-fault-tolerant only; not Byzantine fault tolerant.
 - **Gateway HA** — single instance; needs a cluster for real load. DPoP replay resistance and the Fabric revocation cache are both scoped to that single instance today — see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) §5.
-- **Fabric CA credentials** — `adminpw` appears in dev config files; replace before any shared environment.
+- **Fabric CA credentials** — `adminpw` appears in dev config files, and `scripts/bootstrap-provisioner.sh` defaults `PROVISIONER_CA_SECRET` to `provisionerpw`; replace both before any shared environment.
 - **PQC** — classical crypto only in MVP; ML-DSA/ML-KEM migration path is designed but not built. Transport is already post-quantum-*capable* (TLS 1.3 floor, hybrid ML-KEM key agreement) — this gap is about the identity/signing layer, not the wire.
 - **Grafana auth** — the optional monitoring dashboard (`make monitoring-up`) runs with anonymous viewer access; put it behind real auth (or a VPN/tunnel) before exposing it anywhere but localhost.
 - **JWT introspection is uncached** — every request makes a live call to Keycloak. Local JWKS verification would remove that round-trip, but isn't built.

@@ -16,7 +16,7 @@ import (
 // EvaluateWithContext call. Each of the three chaincode handles in fabricCheck is
 // given its own stub, so a test can model "agentregistry says active" and
 // "revocationmgr says revoked" independently — the exact partial-failure the
-// RevocationMgr wiring (Prompt 10 item 5) is meant to catch.
+// RevocationMgr wiring is meant to catch.
 type stubQuerier struct {
 	resp []byte
 	err  error
@@ -45,8 +45,8 @@ func newTestFabricCheck(reg, rev, deleg chaincodeQuerier) *fabricCheck {
 	}
 }
 
-// TestFabricCheck_RevocationMgrRevoked_DeniesEvenIfRegistryActive is the Prompt 10
-// item-5 regression test: simulate the partial-revocation failure where RevokeAgent
+// TestFabricCheck_RevocationMgrRevoked_DeniesEvenIfRegistryActive is the
+// regression test: simulate the partial-revocation failure where RevokeAgent
 // committed to RevocationMgr but the follow-up UpdateAgentStatus did NOT run, so
 // agentregistry still reports "active". The gateway must still deny because
 // RevocationMgr is authoritative.
@@ -77,7 +77,7 @@ func TestFabricCheck_RevocationMgrError_FailsClosed(t *testing.T) {
 	assert.Nil(t, res)
 }
 
-// TestFabricCheck_HappyPath_ReturnsRealDepthAndExpiry is the Prompt 10 item-6
+// TestFabricCheck_HappyPath_ReturnsRealDepthAndExpiry is the
 // gateway-threading test: the REAL depth and chain expiry from GetChainInfo flow
 // out of the Fabric check (no more hardcoded depth=1).
 func TestFabricCheck_HappyPath_ReturnsRealDepthAndExpiry(t *testing.T) {

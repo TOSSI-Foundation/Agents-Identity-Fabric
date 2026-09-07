@@ -101,10 +101,13 @@ The 5 checks:
 
 `make setup` installs or verifies (idempotent — safe to re-run):
 - **Docker** + Docker Compose v2 (macOS: Docker Desktop; Linux: Docker Engine)
-- **Go 1.22+** (required by the e2e test runner and chaincode compiler)
+- **Go 1.26+** (the gateway, identity-service, mcp-demo and both `cmd/` service modules declare `go 1.26.4`; `make provision` runs `go run` in one of them)
 - **Hyperledger Fabric tools** — `peer`, `configtxgen`, `fabric-ca-client` — downloaded from official GitHub releases to `~/fabric-tools/bin/` and added to your PATH permanently
 - **OPA** (Open Policy Agent) binary
-- **jq**, **curl**, **bc**
+- **jq**, **curl**
+
+`bc` is not installed or checked by `make setup`, but Step 9
+(`make revoke-agent`) requires it — install it separately if it is missing.
 
 If a tool is already at the right version, the script prints "already installed" and moves on.
 
@@ -147,8 +150,12 @@ For each group, you are shown the current values (masked as `first4****`) and as
 
 When `make setup` finishes you should see:
 ```
-  Setup complete. Run 'make up' to start the stack.
+  Setup complete. Run 'aif up' to start the stack.
 ```
+
+(The Makefile points at the `aif` CLI. This guide stays on `make` throughout —
+both work. To get `aif` itself, run `make aif-build`, which builds `cmd/aif`
+and symlinks it onto your PATH using `sudo`.)
 
 ---
 
@@ -211,7 +218,10 @@ client scope and writes the ledger delegation for every scope your manifest
 lists — there is nothing to pre-register by hand.
 
 `policy/gateway.rego`'s optional `_param_limits` parameter-level check ships
-empty — it's a framework file, not a deployment's config. See the
+with two worked entries — `k8s.get_pod_logs.tailLines` (1–2000) and
+`scale_service.replicas` (1–8) — kept as examples of the shape. An action
+absent from the map has no parameter constraint, so neither affects your own
+actions; the file is a framework file, not a deployment's config. See the
 policy-authoring guide in [docs/AGENT_MANIFEST.md](AGENT_MANIFEST.md) for
 how to reason about a new scope name and, if needed, add your own
 `_param_limits` entry — and note that `policy/gateway.rego` is compiled once
@@ -237,8 +247,10 @@ scripts/network-up.sh:
   ├── Enrolls all org admin and peer identities
   ├── Generates genesis block + channel artifacts via configtxgen
   ├── Starts Raft orderer + 3 peer containers
-  ├── Creates channel agent-trust-channel and joins all 3 peers
-  ├── Deploys 3 chaincodes: agentregistry, delegationchain, revocationmgr
+  └── Creates channel agent-trust-channel and joins all 3 peers
+scripts/deploy-cc.sh:
+  └── Deploys 3 chaincodes: agentregistry, delegationchain, revocationmgr
+scripts/bootstrap-provisioner.sh:
   └── Enrolls system-provisioner identity (used by identity-service)
 ```
 
@@ -248,7 +260,7 @@ docker compose up:
   ├── Keycloak (port 8080) — imports realm with agent client templates
   ├── bootstrap-keycloak.sh — adds audience mappers + grants realm-management roles
   ├── gen-gateway-secret.sh — retrieves gateway-introspect secret from Keycloak
-  ├── identity-service (port 8082) — REST API for agent provisioning
+  ├── identity-service (127.0.0.1:8082) — REST API for agent provisioning (HTTPS, client cert required)
   ├── gateway (port 9090) — trust gateway, 5-check pipeline
   └── mcp-demo (port 8181) — MCP verification sink, internal only
 ```
@@ -256,7 +268,7 @@ docker compose up:
 When it finishes:
 ```
 [make] Application services ready.
-Stack is up. Run 'make provision' to provision your agents.
+Stack is up. Run 'aif agent <your-manifest>.yaml' to provision your agents.
 ```
 
 Verify all containers are healthy:
@@ -281,8 +293,8 @@ This launches a 4-phase TUI:
   ══════════════════════════════════════════════════════════
 
   Phase 1/4  Pre-flight checks
-    ✓  identity-service healthy (http://localhost:8082/health)
-    ✓  Keycloak healthy (http://localhost:8080/health/ready)
+    ✓  Identity service is healthy.   (https://localhost:8082/health, client cert)
+    ✓  Keycloak is healthy.          (http://localhost:9000/health/ready)
     ✓  jq available
 
   Phase 2/4  Scanning agent manifests
@@ -300,8 +312,8 @@ This launches a 4-phase TUI:
   ┌─────────────────────────────────────────────────────────┐
   │  my-agent                                               │
   │  DID: did:fabric:agent:a1b2c3d4-...                     │
-  │  Cert: agents/provisioned/my-agent/cert.pem             │
-  │  Key:  agents/provisioned/my-agent/key.pem              │
+  │  Cert: agents/provisioned/my-agent/agent.crt            │
+  │  Key:  agents/provisioned/my-agent/agent.key            │
   └─────────────────────────────────────────────────────────┘
 
   Provisioned 1/1 agents successfully.
@@ -337,14 +349,28 @@ and a revoked agent is refused at the Fabric ledger check (Check 4, 401)
 before OPA is ever consulted. If no agents are provisioned it reports that
 clearly rather than failing silently.
 
+The test authenticates as three fixture Keycloak clients (`e2e-allow`,
+`e2e-deny-scope`, `e2e-revoked`) and reads their secrets from the
+environment, so create them and export the secrets first — without them the
+test hard-fails rather than skipping:
+
 ```bash
+# 1. Create the three fixture clients (idempotent; prints each client's secret)
+set -a; . ./oauth/.env; set +a
+bash oauth/scripts/bootstrap-keycloak.sh
+
+# 2. Export the three secrets it printed
+export E2E_ALLOW_SECRET=...
+export E2E_DENY_SCOPE_SECRET=...
+export E2E_REVOKED_SECRET=...
+
+# 3. Run the test
 make e2e
 ```
 
 Expected:
 ```
 === RUN   TestE2EGatewayMatrix
-    e2e_gateway_test.go:201: Token received: type=DPoP expires_in=300s
     ...
 --- PASS: TestE2EGatewayMatrix (23.38s)
 PASS
@@ -426,13 +452,14 @@ Prometheus + Grafana, off by default — nothing above starts them.
 make monitoring-up      # Grafana → http://localhost:3000   Prometheus → http://localhost:9099
 ```
 
-Grafana opens with no login and one pre-loaded dashboard, **Agent Identity Fabric — Overview**: gateway pipeline throughput/latency/deny-reasons, identity-service enrollment latency (broken into CA-register / CA-enroll / ledger-write / wallet-store sub-steps), Keycloak request rate, and Fabric peer/orderer health — all four scraped with zero extra config (Fabric and Keycloak already exposed their own metrics; only the gateway and identity-service needed instrumenting).
+Grafana opens with no login and one pre-loaded dashboard, **Agent Identity Fabric — Overview**: gateway pipeline throughput/latency/deny-reasons, Keycloak request rate, and Fabric peer/orderer health — all three scraped with zero extra config (Fabric and Keycloak already expose their own metrics; only the gateway needed instrumenting). identity-service is instrumented too, but its `/metrics` sits behind the same control-plane mTLS listener as the rest of its API, so Prometheus does not scrape it and its panels stay empty.
 
 Generate some real traffic so the graphs aren't empty:
 
 ```bash
 make provision
-sdk/python/.venv/bin/python scripts/load-test-monitoring.py
+pip install -e sdk/python
+python3 scripts/load-test-monitoring.py
 ```
 
 This fires real requests (real mTLS + DPoP + tokens, via the SDK) at your provisioned agents — in-scope calls that should succeed, out-of-scope calls that should be denied, and a revoked-agent case — plus a batch of throwaway agents against identity-service so the enrollment-latency histogram has a real sample.
@@ -494,9 +521,10 @@ make clean-hard && make setup && make up && make provision
 | 8054 | BusinessOrg Fabric CA |
 | 9054 | AuditOrg Fabric CA |
 | 8080 | Keycloak Admin UI → http://localhost:8080/admin |
-| 8082 | Identity service REST API → http://localhost:8082 |
+| 9000 | Keycloak management port — `health/ready` and `/metrics` (Keycloak 26 does not serve health on 8080) |
+| 8082 | Identity service REST API — published on `127.0.0.1` only, HTTPS with a required client certificate (`https://127.0.0.1:8082`) |
 | 9090 | Trust gateway (mTLS only — requires a client cert) |
-| 9091 | Trust gateway metrics (`/metrics`, plain HTTP — separate from 9090 since Prometheus has no client cert) |
+| 9091 | Trust gateway metrics (`/metrics`, plain HTTP — separate from 9090 since Prometheus has no client cert; published on `127.0.0.1` only, since it is unauthenticated) |
 | 8181 | MCP verification sink (internal only — not published on the host; reached only via the gateway) |
 | 9099 | Prometheus (optional — `make monitoring-up`; 9090 was already taken by the gateway) |
 | 3000 | Grafana (optional — `make monitoring-up`, no login) |
@@ -534,8 +562,10 @@ The stack must be up first. Check:
 
 ```bash
 make status
-curl http://localhost:8082/health
-curl http://localhost:8080/health/ready
+curl --cacert identity-service/tls/client-ca.crt \
+  --cert identity-service/tls/client.crt --key identity-service/tls/client.key \
+  https://localhost:8082/health
+curl http://localhost:9000/health/ready
 ```
 
 Keycloak takes up to 90s to finish realm import on first boot. Check logs:
@@ -559,7 +589,7 @@ does not reload it.
 
 ---
 
-**Keycloak client secrets still show `__REPLACE_ME__`**
+**`oauth/.env` still contains `<replace-with-strong-password>`**
 
 Run `make setup` — it generates proper random secrets. On a re-run, answer `y` at the "Regenerate oauth/.env?" prompt.
 
@@ -589,7 +619,9 @@ Keycloak takes up to 90s to complete realm import. Wait for it to be healthy, th
 
 ```bash
 docker compose ps keycloak     # wait for "healthy"
-curl http://localhost:8082/health
+curl --cacert identity-service/tls/client-ca.crt \
+  --cert identity-service/tls/client.crt --key identity-service/tls/client.key \
+  https://localhost:8082/health
 ```
 
 If identity-service returns 500:
@@ -626,7 +658,7 @@ docker system prune -a   # remove ALL unused images (more aggressive)
 
 This is a known Docker Desktop VirtioFS bug. Bind-mounted files can return `EDEADLK` or block on `read()` for several minutes when first accessed.
 
-The gateway and identity-service include retry logic (60 retries × up to 8s each ≈ 8-minute window). If retrying, wait — it should eventually succeed.
+The gateway and identity-service include retry logic (60 retries × a constant 5s ≈ 5-minute window). If retrying, wait — it should eventually succeed.
 
 If permanently stuck (retry window exhausted), refresh the inode to clear the VirtioFS lock:
 
@@ -664,7 +696,16 @@ stops anything that can reach the tool server's port from bypassing all five che
 Confirm it is on:
 
 ```bash
-./tests/verify-mtls.sh          # 4/4: three bypass attempts refused, gateway still works
+./tests/verify-mtls.sh          # 3 passed, 1 skipped by default
+```
+
+Two bypass attempts are refused and the gateway's own path still works. The
+third case — a real Fabric-CA-issued agent cert refused by the CN pin — is
+skipped unless `agents/provisioned/test-agent-allow/agent.crt` exists. To get
+the full 4/4, provision that fixture first:
+
+```bash
+cp tests/agents/allow-agent.yaml agents/ && make provision
 ```
 
 Full configuration reference, including how to point the gateway at your own MCP

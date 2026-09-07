@@ -84,7 +84,7 @@ pip install -e sdk/python
 ```
 
 `tools/list` reflects the agent's currently granted scope, re-read fresh on
-every call -- growing an agent's access is `make provision --reprovision` on
+every call -- growing an agent's access is `make provision-reprovision` on
 its manifest, no bridge restart needed. See `sdk/python/aif_client/mcp_bridge.py`.
 
 ### Homegrown Claude agent (tool-use loop)

@@ -20,11 +20,14 @@ scrape_configs:
       - targets: ["gateway:9091"]
         labels: {service: gateway}
 
-  # identity-service — enrollment (cert/DID issuance) latency, HTTP metrics.
-  - job_name: identity-service
-    static_configs:
-      - targets: ["identity-service:8082"]
-        labels: {service: identity-service}
+  # identity-service is deliberately NOT scraped. It exports the same kind of
+  # metrics as the gateway, but /metrics sits on the same listener as the rest
+  # of its control-plane API, which requires a client certificate whose CN is on
+  # IDENTITY_ALLOWED_CLIENT_CNS. A plain-HTTP scrape of identity-service:8082 can
+  # only ever show the target as down. To collect them, give Prometheus
+  # `scheme: https` plus a `tls_config` carrying an allowlisted client cert, or
+  # give identity-service a second, loopback-only metrics listener as the
+  # gateway has on 9091.
 
   # Keycloak — OAuth token issuance rate/latency, introspection, sessions.
   # Native Quarkus metrics on the management port; requires KC_METRICS_ENABLED

@@ -4,6 +4,11 @@
 Each case asserts an enforced pipeline property. Unit tests prove them against
 mocks; this proves them against real mTLS, real DPoP proofs, real Keycloak
 introspection, and a real 3-org Fabric ledger.
+
+It was written against the server_ops_app tool server, which exposes
+get_metrics, scale_service and restart_service and is not part of this tree.
+The bundled mcp-demo serves only /example_tool, so against the shipped stack
+the equivalent end-to-end check is `make e2e`.
 """
 import os, sys, json, subprocess, time
 from pathlib import Path

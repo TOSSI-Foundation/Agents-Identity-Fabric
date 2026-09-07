@@ -10,7 +10,7 @@ make up      # start full stack
 make e2e     # full 5-check gateway pipeline test
 ```
 
-Requirements: Go 1.24+, Docker Desktop 4.x, Hyperledger Fabric tools 2.5.x + CA 1.5.x at `~/fabric-tools/bin`.
+Requirements: Go 1.26+ (the gateway, identity-service, mcp-demo and both `cmd/` service modules declare `go 1.26.4`), Docker Desktop 4.x, Hyperledger Fabric tools 2.5.x + CA 1.5.x at `~/fabric-tools/bin`.
 
 On macOS: add `~/fabric-tools/bin` to your PATH before running `make up`.
 
@@ -23,9 +23,9 @@ chaincode/          Go: AgentRegistry, DelegationChain, RevocationMgr chaincodes
 policy/             Rego: gateway.rego — scope, depth, chain-TTL policy
 mcp-demo/           Go: downstream MCP server (zero auth logic)
 oauth/              Keycloak realm export + bootstrap scripts
-network/            Hyperledger Fabric network config (crypto-config, channel artifacts)
+network/            Hyperledger Fabric network config (configtx.yaml, the CA/peer compose files, peercfg/, VERSIONS.md)
 scripts/            Shell: network-up, deploy-cc, bootstrap-provisioner, clean-all, etc.
-docs/               QUICKSTART, PROJECT_LOG (build history + security audit log)
+docs/               QUICKSTART, DEPLOYMENT, AGENT_MANIFEST, AUTHORING_RULES, PROVIDER_SETUP, TOOL_SERVER_SPEC, MTLS_SETUP, THREAT_MODEL, ZERO_TRUST
 ```
 
 ## Making changes
@@ -39,7 +39,7 @@ docs/               QUICKSTART, PROJECT_LOG (build history + security audit log)
 
 **Policy changes** — the OPA policy (`policy/gateway.rego`) has a `default allow := false` invariant. Any new rule must be allow-on-explicit-pass only. Run the OPA unit tests if present.
 
-**Security-relevant changes** — run `make e2e` and check the security audit log in `docs/PROJECT_LOG.md`. The security-auditor agent in `.claude/agents/security-auditor.md` documents the audit checklist.
+**Security-relevant changes** — run `make e2e`, then the gateway's fail-closed unit suites (`cd gateway && go test ./...`, which include `audit_failclosed_test.go`, `pipeline_test.go`, `dpop_ath_test.go` and `decision_test.go`). Those tests are the enforceable statement of the invariants; keep `docs/THREAT_MODEL.md` in step with any change to what the gateway trusts.
 
 ## Running tests
 

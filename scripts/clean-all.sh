@@ -272,9 +272,6 @@ if [[ -d "$ROOT/report" ]]; then
   done
 fi
 
-# policy/BUNDLE_HASH.txt
-safe_rm "$ROOT/policy/BUNDLE_HASH.txt"
-
 # gitignored *.log files scattered through the tree
 while IFS= read -r -d '' f; do
   safe_rm "$f"

@@ -75,7 +75,7 @@ type config struct {
 	// ordered ledger; "polled" is the single-trusted-service baseline every
 	// competing system uses. Both implement fabricChecker, so the rest of the
 	// pipeline is identical and a measured difference is attributable to the
-	// backend rather than to the policy path. See docs/EXPERIMENTS.md.
+	// backend rather than to the policy path. See polledanchor.go.
 	TrustAnchor            string
 	RevocationServiceURL   string
 	RevocationPollInterval time.Duration

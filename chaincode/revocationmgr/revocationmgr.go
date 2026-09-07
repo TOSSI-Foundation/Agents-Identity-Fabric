@@ -9,7 +9,7 @@ import (
 
 // RevocationRecord represents a revocation entry on the ledger.
 type RevocationRecord struct {
-	Type      string `json:"type"`      // "agent" | "delegation"
+	Type      string `json:"type"` // "agent" | "delegation"
 	TargetID  string `json:"targetId"`
 	RevokedAt string `json:"revokedAt"` // RFC3339 UTC from tx timestamp
 	Reason    string `json:"reason"`

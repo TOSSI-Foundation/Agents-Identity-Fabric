@@ -217,7 +217,7 @@ func (f *fabricCheck) Check(ctx context.Context, agentDID string) (*FabricResult
 	// NOTE: a cache hit skips ALL THREE ledger queries, including the revocation
 	// check. Worst-case revocation propagation is therefore ledger-confirm time
 	// PLUS HLFCacheTTL. That is the staleness/latency trade-off the cache-TTL
-	// sweep exists to quantify — see docs/EXPERIMENTS.md.
+	// sweep exists to quantify.
 	if res, ok := f.cache.get(agentDID); ok {
 		observeAnchorQuery("hit")
 		return res, nil

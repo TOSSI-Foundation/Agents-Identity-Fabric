@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-09-08 — Release hygiene
+
+Pre-publication pass over the tree as an outside reader would see it, plus one
+defect that pass found by running the documented path on a fresh stack.
+
+- **`oauth/scripts/bootstrap-keycloak.sh`** — the client-UUID lookup matched
+  the `d` in `"id"` before the UUID, so every `client-secret` request went to
+  a malformed path and the script printed `COULD_NOT_RETRIEVE` for the three
+  e2e fixture clients; `make e2e` could not obtain a token. The lookup now
+  requires a full 36-character UUID. Nothing else below changes behaviour.
+- `gofmt` applied to the three files that were not clean
+  (`chaincode/revocationmgr/revocationmgr.go`, `cmd/aif/idclient.go`,
+  `cmd/provision-agents/main.go`); whitespace and doc-comment layout only.
+- References to the internal development workflow removed from comments and
+  from `.gitignore`, which also pointed at a crypto script that does not exist
+  (the network is enrolled by `scripts/network-up.sh`).
+- `cmd/provision-agents` documented a `--tool-endpoints` default the flag never
+  had; the comment now matches the flag.
+- `tests/verify-gateway.py` states the tool server it was written against; the
+  bundled `mcp-demo` does not serve those routes, and `make e2e` is the
+  in-tree equivalent.
+- The empty macOS `.metadata_never_index` marker is no longer tracked.
+
 ## 2026-09-08 — Review-driven corrections
 
 Findings from a third-party review of the paper against this tree. None of these
@@ -80,7 +103,8 @@ being published. Every result below was produced by that harness, not asserted.
   reproduce §8.2's five parameter-bound assertions. The bound is safe only because
   `k8s.get_pod_logs` declares `tailLines` in its `required[]` on the tool server —
   `_param_within` denies an absent bounded parameter — and the comment says so.
-  Rule count moves from 75 to 76.
+  `policy/gateway.rego` is now 214 lines, 76 of them non-comment and non-blank;
+  the six-rule conjunction under `allow` is unchanged.
 
 - **`scripts/provision.sh`, `scripts/e2e_gateway_test.go`,
   `scripts/measure-revocation.sh`, `scripts/load-test-monitoring.py`** — all four
@@ -91,8 +115,11 @@ being published. Every result below was produced by that harness, not asserted.
   `gen-secrets.sh` writes to `identity-service/tls/` when it is present, and falls
   back to plain HTTP when it is not (development without mTLS). The e2e test also
   trusts the gateway's dev server certificate in `gateway/tls/` by default — the
-  same script writes it — so `make e2e` passes on a fresh `make up` with no exports
-  beyond the three fixture client secrets.
+  same script writes it — so `make e2e` passes on a fresh `make up` once
+  `oauth/scripts/bootstrap-keycloak.sh` has created the three fixture clients and
+  their secrets are exported as `E2E_ALLOW_SECRET`, `E2E_DENY_SCOPE_SECRET` and
+  `E2E_REVOKED_SECRET` (docs/QUICKSTART.md Step 6). Without them the test hard-fails
+  by design rather than reporting a zero-assertion pass.
 
 - **`docs/`** — `dpop.go` and `decision.go` line citations re-derived;
   THREAT_MODEL's stolen-token row states what `ath` adds; ZERO_TRUST's tenet-7 row
@@ -216,7 +243,7 @@ each bullet.
 - **`policy/gateway.rego`** — the header comment said `allow` is reached when
   "all three rules pass" while the rule below it conjoins six: `scope_match`,
   `ledger_scope_match`, `params_ok`, `depth_ok`, `chain_valid`, `delegation_ok`.
-  Comment only; no rule changed, so the 201-line / 75-rule figures do not move.
+  Comment only; no rule changed, so the file's line and rule counts do not move.
   `gateway/testdata/policy/gateway.rego` is a symlink to this file and inherits the
   fix, which is the point of it being a symlink. The separate *"FAIL-CLOSED in
   three ways at once"* comment further down is about the parameter bound check and
@@ -332,7 +359,7 @@ verified against source before any change.
   `docs/PROVIDER_SETUP.md` config pointed an MCP host at the plain-HTTP proxy
   sidecar, which cannot speak the JSON-RPC these hosts require — fixed. Never
   caches an agent's credentials/scope: rebuilds fresh every call, so
-  `make provision --reprovision` takes effect on the bridge's next request with
+  `make provision-reprovision` takes effect on the bridge's next request with
   no restart.
 - **`docs/TOOL_SERVER_SPEC.md`** (new) — the gateway↔tool-server header contract,
   written down once with a runnable ~20-line example, so a new tool server
@@ -467,9 +494,8 @@ fail-closed behaviour, not a bug.
   NetworkPolicy manifests, and a §5 that is blunt about what is *not* covered.
 - **Closed a real bypass the threat model exposed.** `docker-compose.yml` published
   `mcp-demo` on `8181:8181` across all host interfaces — the repo's own compose file
-  violated the assumption its security rests on. `ports:` removed; new
-  `docker-compose.demo.yml` republishes on loopback only for the demo; new
-  `make up-demo`. `make up` stays secure by default.
+  violated the assumption its security rests on. `ports:` removed, so `mcp-demo` is reachable only
+  from inside the Compose network. `make up` stays secure by default.
 
 **Not done, deliberately:** the review's shared DPoP replay store. A ledger write per
 request destroys the throughput number; Redis is a container to operate and defend.
@@ -501,11 +527,11 @@ holds at N=1 and **breaks under HA**, rather than claiming it unqualified.
   uninterpretable — a lower p50 could mean a faster backend or just a higher hit rate).
 - `HLF_CACHE_TTL` / `DPOP_MAX_AGE` are now env-configurable, so the TTL sweep is a
   restart rather than a rebuild. `0s` is meaningful and distinct from unset.
-- **`docs/EXPERIMENTS.md`** (new) — protocol for five experiments mirroring SEB's
-  methodology (100 warm-up + 5,000 trials, percentiles never means, per-check
-  attribution, explicit simulation boundary), empty result tables with SEB's numbers
-  as the bar, a 13-class adversarial suite, and a threats-to-validity section stating
-  that single-host deployment *understates* the ledger's real cost.
+- **Experiment protocol** — the metrics and env knobs above were added to support a
+  five-experiment protocol mirroring SEB's methodology (100 warm-up + 5,000 trials,
+  percentiles never means, per-check attribution, explicit simulation boundary) and a
+  13-class adversarial suite. The protocol document itself is not part of this
+  repository.
 
 **Not done, deliberately:** the third backend (signed Merkle log with SCITT receipts).
 It is a from-scratch transparency log, not a two-day item. Two points on the
@@ -535,18 +561,16 @@ changes are genuinely covered despite no `opa` binary being available.
    return-value changes are exactly what unit tests cannot catch. Run
    `make up && make e2e` first.
 2. **Chaincode upgrade + delegation re-mint required** (see Phase B).
-3. **No experiment has been run.** Every number in `EXPERIMENTS.md` is an empty slot.
+3. **No experiment has been run.** The metrics and env knobs exist; no results do.
 4. `scripts/load-test-monitoring.py` lacks `--warmup`/`--trials`; a prerequisite for
    Experiment 1. `measure-revocation.sh` measures one revocation, not a distribution.
 5. `revocation-service` is not in `docker-compose.yml` and has **no authentication**
    on any endpoint. Experimental baseline only — never deploy it.
-6. `docs/QUICKSTART.md` still lists 8181 as published; not updated.
-7. Pre-existing, unrelated: `identity-service/integration_test.go` does not compile
-   under `-tags integration` (`newFabricCA` arity and missing config fields). Predates
-   this work; excluded from the default test run by its build tag.
-8. `_param_limits` constrains only `approve_payment.amount` — a demonstration of the
-   mechanism, not a complete per-tool policy. Numeric ceilings only.
-9. Decision records go to stdout. The signature proves integrity, not availability —
+6. `_param_limits` ships with two worked entries — `k8s.get_pod_logs.tailLines`
+   (1–2000) and `scale_service.replicas` (1–8) — as demonstrations of the mechanism,
+   not a complete per-tool policy. Numeric ceilings only, and an action absent from
+   the map has no parameter constraint at all.
+7. Decision records go to stdout. The signature proves integrity, not availability —
    nothing collects or anchors them, so a deleted record is simply gone.
-10. `revocationmgr.RevokeDelegation` and `delegationchain`'s own `Status` are now
-    parallel revocation paths for delegations, not reconciled.
+8. `revocationmgr.RevokeDelegation` and `delegationchain`'s own `Status` are now
+   parallel revocation paths for delegations, not reconciled.

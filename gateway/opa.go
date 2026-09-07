@@ -28,7 +28,7 @@ type opaCheck struct {
 func newOPAChecker(bundlePath string) (*opaCheck, error) {
 	// Resolve the bundle path: accept either a .rego file or a directory.
 	// For the stub policy in testdata/, we load the .rego file directly.
-	// For a real bundle directory (Prompt 5), we use rego.LoadBundle.
+	// For a real bundle directory, we use rego.LoadBundle.
 	var regoOpts []func(*rego.Rego)
 	regoOpts = append(regoOpts, rego.Query("data.gateway.allow"))
 

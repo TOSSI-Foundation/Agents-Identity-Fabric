@@ -214,7 +214,7 @@ configure_oauth() {
 
   log_ok "Wrote oauth/.env  (perms: 600, values not shown)"
   printf "  ${DIM}  Note: KEYCLOAK_CLIENT_SECRET_* are pre-seeded for future auto-provisioning\n"
-  printf "        (Prompt P2). The current demo bootstrap uses Keycloak-managed secrets.${NC}\n"
+  printf "        of agents. The current demo bootstrap uses Keycloak-managed secrets.${NC}\n"
   WRITTEN_FILES+=("${OAUTH_ENV}")
 }
 

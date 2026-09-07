@@ -17,7 +17,7 @@ import (
 // KEY CUSTODY NOTE (dev-grade): private keys are encrypted with a passphrase
 // from WALLET_PASSPHRASE env var and stored as .age files in WalletDir.
 // Production deployments MUST use a hardware HSM or cloud KMS instead.
-// This is an open decision tracked in docs/PROJECT_LOG.md under "Open Decisions".
+// This is an open decision.
 type Wallet struct {
 	dir        string
 	passphrase string // never logged
