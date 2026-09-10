@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-09-09 — Bind the token to the certificate identity; strict action names
+
+Two bindings the pipeline did not make, found by the paper's final review and
+now enforced in `gateway/checker.go`.
+
+- **Token ↔ certificate.** Check 3 proved the token was live and bound to the
+  DPoP key; check 4 proved the certificate's agent was active on the ledger.
+  Nothing said they were the same agent, so a token issued to one agent,
+  presented with its DPoP key over another agent's certificate, passed both.
+  The ledger record's `role` is the manifest name, which the provisioner also
+  uses as the Keycloak clientId, so after check 4 the token's `client_id` must
+  equal it. A mismatch is 403 with a signed `binding` deny record. The polled
+  trust anchor's records carry `role` for the same comparison.
+- **Action names.** `deriveAction` folded `/` and `-` into `_`, so `/a/b`,
+  `/a-b` and `/a_b` (and `%2F`) were one action to the policy while the original
+  path was proxied. The path must now be a single segment of `[A-Za-z0-9_.]`;
+  anything else derives no action and is refused with 403 (`action` deny
+  record) before OPA. The measured deployment's names (`deploy.list_runs`,
+  `k8s.get_pod_logs`) and the bundled `example_tool` already had that shape.
+
 ## 2026-09-08 — Release hygiene
 
 Pre-publication pass over the tree as an outside reader would see it, plus one

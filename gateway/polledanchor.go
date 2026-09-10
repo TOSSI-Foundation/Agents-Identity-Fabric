@@ -52,6 +52,7 @@ type anchorRecord struct {
 	Depth          int      `json:"depth"`
 	ChainExpiresAt string   `json:"chain_expires_at"`
 	Scope          []string `json:"scope"`
+	Role           string   `json:"role"` // manifest name == Keycloak client_id, for the token binding
 }
 
 // newPolledAnchor starts the background poller and returns immediately.
@@ -166,6 +167,7 @@ func (p *polledAnchor) Check(_ context.Context, agentDID string) (*FabricResult,
 		Depth:          rec.Depth,
 		ChainExpiresAt: rec.ChainExpiresAt,
 		LedgerScope:    rec.Scope,
+		Role:           rec.Role,
 	}, nil
 }
 

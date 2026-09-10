@@ -82,7 +82,7 @@ func TestFabricCheck_RevocationMgrError_FailsClosed(t *testing.T) {
 // out of the Fabric check (no more hardcoded depth=1).
 func TestFabricCheck_HappyPath_ReturnsRealDepthAndExpiry(t *testing.T) {
 	expiry := futureRFC3339()
-	reg := &stubQuerier{resp: mustJSON(t, agentRecord{DID: "did:fabric:agent:x", Status: "active"})}
+	reg := &stubQuerier{resp: mustJSON(t, agentRecord{DID: "did:fabric:agent:x", Status: "active", Role: "agent-x"})}
 	rev := &stubQuerier{resp: []byte("false")} // not revoked
 	deleg := &stubQuerier{resp: mustJSON(t, chainInfo{Valid: true, Depth: 2, ExpiresAt: expiry, Scope: []string{"action_a"}})}
 
@@ -93,6 +93,7 @@ func TestFabricCheck_HappyPath_ReturnsRealDepthAndExpiry(t *testing.T) {
 	require.NotNil(t, res)
 	assert.Equal(t, 2, res.Depth, "real chain depth must flow through, not hardcoded 1")
 	assert.Equal(t, expiry, res.ChainExpiresAt, "real chain expiry must flow through to OPA")
+	assert.Equal(t, "agent-x", res.Role, "the ledger role must reach the token/certificate binding")
 }
 
 // TestFabricCheck_DepthExceedsMax_Denies: the gateway's own depth>max guard fires

@@ -134,7 +134,7 @@ ledger state it can currently produce — nothing more.
 inspect or sanitize the body. That is out of scope for an authorization
 gateway — see §5 on semantic safety.
 
-**All inbound headers.** Made explicit by `gateway/checker.go:474-478`:
+**All inbound headers.** Made explicit by `gateway/checker.go:511-515`:
 immediately before injecting the gateway-verified identity headers, the code
 `Del`s six header names from the *inbound* request first — the five it is
 about to set (`X-Human-Sub`, `X-Agent-DID`, `X-Agent-Scope`,
@@ -154,7 +154,7 @@ for _, h := range []string{"X-Human-Sub", "X-Agent-DID", "X-Agent-Scope", "X-Del
 defense in depth against a bug or refactor reordering that overwrite away.
 Nothing that arrives on the wire under these names is trusted; only the
 values the gateway itself derived from checks 1–5 are forwarded
-(`checker.go:484-488`).
+(`checker.go:521-525`).
 
 **The downstream MCP server's own logic.** `README.md` states mcp-demo
 "contains zero auth logic." It reads the forwarded headers and trusts them
@@ -312,13 +312,15 @@ pipeline in general.
 | Threat | Addressed by |
 |---|---|
 | Stolen bearer token without the DPoP key | Check 2 verifies the DPoP proof's signature against its embedded JWK (`gateway/dpop.go:114-123`); Check 3 then requires that key's thumbprint to match the token's `cnf.jkt` (`gateway/jwt.go:108-115`). Holding the token alone doesn't produce a valid proof, and a proof signed with a *different* key fails the `cnf.jkt` match even if forged. Check 2 also requires the proof's `ath` claim to equal the SHA-256 of the presented token (`gateway/dpop.go:185-197`, RFC 9449 §4.2), so a captured proof cannot be re-presented with a *different* token bound to the same key — the case `cnf.jkt` alone cannot catch. |
+| Token issued to one agent, presented over another agent's certificate | After Check 4 the token's `client_id` must equal the `role` the ledger holds for the certificate's agent (`gateway/checker.go:385-395`); the role is the manifest name the provisioner also used as the Keycloak clientId. Both identities are confirmed and disagree, so the answer is 403 with a signed `binding` deny record, before OPA and before anything is proxied. |
+| A path that maps to another tool's action name | The action OPA evaluates is the path itself, one segment of `[A-Za-z0-9_.]`, with the method class prefixed (`gateway/checker.go:553-585`). A path with any other character, including `/` and `-` and their percent-encoded forms, derives no action and is refused with 403 (`action` deny record) before Check 5, so a grant for one tool cannot authorize a differently spelled path that the backend would route elsewhere. |
 | Replayed DPoP proof | Check 2's `jti` uniqueness check: `gateway/dpop.go:167-171` rejects any `jti` already present in the replay cache. Scoped to a single instance — see §5. |
-| Certificate without ledger registration | Check 4 calls `agentregistry.GetAgent` (`gateway/fabric.go:233-240`); an unregistered DID returns `"agent %s not found"` (`chaincode/agentregistry/agentregistry.go:98-100`), which propagates as a Check 4 error and denies (`gateway/checker.go:363-372`). |
+| Certificate without ledger registration | Check 4 calls `agentregistry.GetAgent` (`gateway/fabric.go:233-240`); an unregistered DID returns `"agent %s not found"` (`chaincode/agentregistry/agentregistry.go:98-100`), which propagates as a Check 4 error and denies (`gateway/checker.go:365-374`). |
 | Forged delegation depth | `RecordDelegation` takes no `depth` parameter at all — depth is the *return value*, derived from the parent edge or rooted at 1 for a human (`chaincode/delegationchain/delegationchain.go:173,234-261`). `DelegationEdge.Depth` is documented as "DERIVED on-chain. Never accepted from the caller." (`delegationchain.go:35`). The gateway forwards only what `GetChainInfo` recomputes on every call (`gateway/fabric.go:298-308`), never a client-supplied number. |
 | Scope escalation via sub-delegation | Enforced twice: at mint, `isSubset(scopeTokens, parent.Scope)` rejects a child requesting more than its parent holds (`delegationchain.go:247-250`); at verify time, `resolveChain` re-intersects scope down the whole chain on every call (`delegationchain.go:404`), so a parent's later narrowing is inherited immediately. OPA's `ledger_scope_match` rule then requires the ledger-derived scope independently of the token's own `scope` claim, with no absent-field bypass (`policy/gateway.rego:47-50`). |
 | Revoked agent still holding a valid (unexpired, active) token | Check 4 queries `RevocationMgr.CheckRevocationStatus` independently of `agentregistry`'s status field (`gateway/fabric.go:251-275`) — this runs *after* Check 3's introspection already said the token is active. A still-active token cannot get past a `RevocationMgr` revocation. |
 | The partial-write race between RevocationMgr and agentregistry | Documented and handled at `gateway/fabric.go:251-256`: `RevokeAgent` commits to RevocationMgr first, then `UpdateAgentStatus` flips `agentregistry` to `"revoked"` second; if that second write fails, `agentregistry` still reads `"active"`. Check 4 queries RevocationMgr regardless of what `agentregistry` says (`fabric.go:257-275`), so the authoritative source wins even mid-race. |
-| Inbound `X-Agent-DID` (and sibling header) spoofing | `gateway/checker.go:474-478` explicitly `Del`s all six trust headers from the inbound request before `checker.go:484-488` sets the five it forwards from verified pipeline state only. See §2 for the full explanation of why the `Del` exists even though `Set` would already overwrite. |
+| Inbound `X-Agent-DID` (and sibling header) spoofing | `gateway/checker.go:511-515` explicitly `Del`s all six trust headers from the inbound request before `checker.go:521-525` sets the five it forwards from verified pipeline state only. See §2 for the full explanation of why the `Del` exists even though `Set` would already overwrite. |
 
 ---
 

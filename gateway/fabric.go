@@ -89,6 +89,7 @@ func (c *fabricCache) set(agentDID string, res FabricResult) {
 type agentRecord struct {
 	DID    string `json:"did"`
 	Status string `json:"status"`
+	Role   string `json:"role"` // the agent's manifest name == its Keycloak client_id
 }
 
 // chainInfo mirrors the delegationchain chaincode ChainInfo struct.
@@ -286,6 +287,11 @@ func (f *fabricCheck) Check(ctx context.Context, agentDID string) (*FabricResult
 		return nil, fmt.Errorf("agent %s delegation depth %d exceeds max %d",
 			agentDID, res.Depth, f.cfg.MaxDelegationDepth)
 	}
+
+	// The ledger's own answer to WHICH agent this certificate is: the role it was
+	// registered under. The pipeline compares it with the token's client_id, so a
+	// token issued to one agent cannot be spent over another agent's certificate.
+	res.Role = agent.Role
 
 	// ── Store in cache (only on full success) ─────────────────────────────────
 	f.cache.set(agentDID, *res)

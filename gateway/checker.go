@@ -53,6 +53,7 @@ type FabricResult struct {
 	Depth          int      // delegation depth, derived by walking to the human root
 	ChainExpiresAt string   // RFC3339; the EARLIEST expiry in the chain ("" if none)
 	LedgerScope    []string // effective scope: the intersection along the chain
+	Role           string   // on-ledger role: the agent's manifest name, which is also its Keycloak client_id
 }
 
 // fabricChecker queries the Fabric ledger for agent status, revocation, and the
@@ -301,7 +302,8 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	pipelineStart := time.Now()
 
 	// Derive the requested action from the HTTP method + path for OPA evaluation.
-	requestedAction := deriveAction(r)
+	// actionOK is checked once identity is established, below check 4.
+	requestedAction, actionOK := deriveAction(r)
 
 	// Build the full URL for DPoP htu verification (scheme + host + path, no query).
 	htu := buildHTU(r)
@@ -368,6 +370,41 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 			"agent_did", agentDID)
 		_ = p.emitDecision(pipelineStart, "deny", "fabric", agentDID, "", requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	// ── Token ↔ certificate binding ──────────────────────────────────────────
+	// Checks 3 and 4 each prove something about a DIFFERENT identity: check 3 that
+	// the token is live and bound to this DPoP key, check 4 that the certificate's
+	// agent is active on the ledger. Neither says the two are the SAME agent, so a
+	// token legitimately issued to one agent, presented over another agent's
+	// certificate, satisfied both. The ledger record's role is the agent's manifest
+	// name, which is also its Keycloak clientId, so this is the first point where
+	// the two identities are comparable at all.
+	// FAIL-CLOSED: mismatch → 403. Both identities are confirmed; they disagree.
+	if claims.ClientID != fabricRes.Role {
+		slog.ErrorContext(ctx, "check4_binding_fail",
+			"reason", "client_id does not match the certificate's agent",
+			"agent_did", agentDID,
+			"token_client_id", claims.ClientID,
+			"ledger_role", fabricRes.Role)
+		_ = p.emitDecision(pipelineStart, "deny", "binding", agentDID, claims.HumanSub, requestedAction)
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+
+	// ── Action name ──────────────────────────────────────────────────────────
+	// The action OPA authorizes has to be a lossless function of the path that is
+	// then proxied. deriveAction used to fold "/" and "-" into "_", so /a/b, /a-b
+	// and /a_b were one action to the policy while the ORIGINAL path went
+	// downstream — scope for one tool authorising a call to another. A path that is
+	// not a single well-formed action name is refused here, before OPA and before
+	// anything is proxied. FAIL-CLOSED: no action name, no authorization.
+	if !actionOK {
+		slog.ErrorContext(ctx, "check5_action_invalid",
+			"agent_did", agentDID, "path", r.URL.Path)
+		_ = p.emitDecision(pipelineStart, "deny", "action", agentDID, claims.HumanSub, requestedAction)
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -501,23 +538,51 @@ func extractBearer(r *http.Request) string {
 	return strings.TrimPrefix(auth, prefix)
 }
 
-// deriveAction maps the HTTP method + path to an action string for OPA.
+// deriveAction maps the HTTP method + path to an action string for OPA, and
+// reports whether the path named an action at all.
 // Examples: GET /records → "read_records", POST /submit_order → "submit_order".
-func deriveAction(r *http.Request) string {
+//
+// The mapping must be INJECTIVE: two paths that differ must never derive the same
+// action, or a scope grant for one tool authorises a call to another. Rewriting
+// separators to "_" was not — /a/b, /a-b and /a_b all became a_b, and r.URL.Path
+// is already percent-decoded, so /a%2Fb collided too — while the untouched path is
+// what gets proxied. So the path is validated rather than normalised: one segment
+// of [A-Za-z0-9_.], which is the shape real actions have (deploy.list_runs,
+// k8s.get_pod_logs, read_invoices). Anything else returns ok=false and the caller
+// denies.
+func deriveAction(r *http.Request) (action string, ok bool) {
 	path := strings.Trim(r.URL.Path, "/")
-	// Normalize path segments to underscores
-	path = strings.ReplaceAll(path, "/", "_")
-	path = strings.ReplaceAll(path, "-", "_")
+	if !isActionName(path) {
+		return "", false
+	}
 	switch strings.ToUpper(r.Method) {
 	case "GET", "HEAD":
-		return "read_" + path
+		return "read_" + path, true
 	case "POST", "PUT", "PATCH":
-		return path
+		return path, true
 	case "DELETE":
-		return "delete_" + path
+		return "delete_" + path, true
 	default:
-		return strings.ToLower(r.Method) + "_" + path
+		return strings.ToLower(r.Method) + "_" + path, true
 	}
+}
+
+// isActionName reports whether s is a single action name: non-empty, and made only
+// of [A-Za-z0-9_.]. A "/" therefore fails it, which is what keeps a multi-segment
+// path from being folded into one action.
+func isActionName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // buildHTU constructs the DPoP htu value: scheme + "://" + host + path (no query string).

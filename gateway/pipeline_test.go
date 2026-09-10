@@ -169,7 +169,7 @@ func TestPipeline_ScopeMismatch_403(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	// Request: agent tries an action outside its granted scope
-	r := httptest.NewRequest(http.MethodPost, "/do/action-b", nil)
+	r := httptest.NewRequest(http.MethodPost, "/action_b", nil)
 	r.Header.Set("Authorization", "Bearer test-token")
 	r.Header.Set("DPoP", "test-dpop-proof")
 	r.Host = "gateway.example.com"
@@ -208,7 +208,7 @@ func TestPipeline_AllowedScope_SecondAgent_200(t *testing.T) {
 	require.NoError(t, err)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/do/action-e", nil)
+	r := httptest.NewRequest(http.MethodPost, "/action_e", nil)
 	r.Header.Set("Authorization", "Bearer test-token")
 	r.Header.Set("DPoP", "test-dpop-proof")
 	r.Host = "gateway.example.com"
@@ -252,6 +252,95 @@ func TestPipeline_RevokedAgent_401(t *testing.T) {
 	p.Run(w, r)
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "revoked agent must get 401 at check 4")
+}
+
+// ── Token/certificate binding ────────────────────────────────────────────────
+
+// bindingPipeline is the all-pass pipeline with the token's client_id and the
+// ledger record's role set independently, so the two tests below differ in exactly
+// one thing: whether they name the same agent.
+func bindingPipeline(t *testing.T, tokenClientID, ledgerRole string, reached *bool) *Pipeline {
+	t.Helper()
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*reached = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(downstream.Close)
+	p, err := newPipeline(&config{DownstreamURL: downstream.URL, MaxDelegationDepth: 3},
+		&mockMTLS{did: "did:fabric:agent:agent-001"},
+		&mockDPoP{jkt: "test-jkt"},
+		&mockJWT{claims: &TokenClaims{
+			Sub:      "did:fabric:agent:agent-001",
+			HumanSub: "owner@example.test",
+			Scope:    "action_b",
+			ClientID: tokenClientID,
+			JKT:      "test-jkt",
+			Active:   true,
+		}},
+		&mockFabric{result: &FabricResult{Depth: 1, LedgerScope: []string{"action_b"}, Role: ledgerRole}},
+		&mockOPA{err: nil},
+	)
+	require.NoError(t, err)
+	return p
+}
+
+// TestPipeline_TokenNotBoundToCertificate_403: a token that is live, DPoP-bound and
+// in scope, presented over the certificate of a DIFFERENT agent whose ledger record
+// is perfectly active. Checks 3 and 4 both pass on their own terms; only the
+// binding between them refuses, and downstream is never reached.
+func TestPipeline_TokenNotBoundToCertificate_403(t *testing.T) {
+	reached := false
+	p := bindingPipeline(t, "other-agent", "agent-001", &reached)
+
+	w := httptest.NewRecorder()
+	p.Run(w, makeRequest(t))
+
+	assert.Equal(t, http.StatusForbidden, w.Code,
+		"a token issued to another agent must not be spendable over this certificate")
+	assert.False(t, reached, "MCP server must NOT be reached when the binding fails")
+}
+
+// TestPipeline_TokenBoundToCertificate_200 is the control: same pipeline, the
+// token's client_id equal to the ledger record's role.
+func TestPipeline_TokenBoundToCertificate_200(t *testing.T) {
+	reached := false
+	p := bindingPipeline(t, "agent-001", "agent-001", &reached)
+
+	w := httptest.NewRecorder()
+	p.Run(w, makeRequest(t))
+
+	assert.Equal(t, http.StatusOK, w.Code, "a token bound to this certificate must pass")
+	assert.True(t, reached)
+}
+
+// TestPipeline_MultiSegmentPath_403 is the pipeline half of the strict action
+// name: the path never becomes an action, so OPA is never asked and nothing is
+// proxied.
+func TestPipeline_MultiSegmentPath_403(t *testing.T) {
+	reached := false
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer downstream.Close()
+
+	p, err := newPipeline(&config{DownstreamURL: downstream.URL, MaxDelegationDepth: 3},
+		&mockMTLS{did: "did:fabric:agent:agent-001"},
+		&mockDPoP{jkt: "test-jkt"},
+		&mockJWT{claims: &TokenClaims{Sub: "s", Scope: "action_b", JKT: "test-jkt", Active: true}},
+		&mockFabric{result: &FabricResult{Depth: 1, LedgerScope: []string{"action_b"}}},
+		&mockOPA{panicOnCall: true}, // must not be reached
+	)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/tools/action_b", nil)
+	r.Header.Set("Authorization", "Bearer test-token")
+	r.Host = "gateway.example.com"
+	p.Run(w, r)
+
+	assert.Equal(t, http.StatusForbidden, w.Code, "a path that is not one action name must be refused")
+	assert.False(t, reached, "MCP server must NOT be reached for an unauthorizable path")
 }
 
 // ── Edge case tests ───────────────────────────────────────────────────────────
@@ -859,13 +948,42 @@ func TestDeriveAction(t *testing.T) {
 		want   string
 	}{
 		{"GET", "/records", "read_records"},
-		{"POST", "/do/thing", "do_thing"},
-		{"DELETE", "/agents/agent-001", "delete_agents_agent_001"},
+		{"POST", "/submit_order", "submit_order"},
+		{"DELETE", "/agent_001", "delete_agent_001"},
 	}
 	for _, tt := range tests {
 		r := httptest.NewRequest(tt.method, tt.path, nil)
-		got := deriveAction(r)
+		got, ok := deriveAction(r)
+		assert.True(t, ok, tt.path)
 		assert.Equal(t, tt.want, got)
+	}
+}
+
+// TestDeriveAction_PathMustBeOneActionName is the regression test for the lossy
+// mapping: /a/b, /a-b and /a_b all used to derive "a_b", so a scope grant for one
+// tool authorised a call to another while the ORIGINAL path was what got proxied.
+// %2F is in the table because r.URL.Path arrives already percent-decoded, which is
+// how an encoded separator reached the same collision.
+func TestDeriveAction_PathMustBeOneActionName(t *testing.T) {
+	tests := []struct {
+		path string
+		ok   bool
+	}{
+		{"/example_tool", true},
+		{"/deploy.list_runs", true},
+		{"/A_1", true},
+		{"/a/b", false},
+		{"/a-b", false},
+		{"/a%2Fb", false}, // decodes to /a/b
+		{"/", false},
+	}
+	for _, tt := range tests {
+		r := httptest.NewRequest(http.MethodPost, tt.path, nil)
+		got, ok := deriveAction(r)
+		assert.Equal(t, tt.ok, ok, "path %q", tt.path)
+		if !tt.ok {
+			assert.Empty(t, got, "a refused path must not derive an action name")
+		}
 	}
 }
 

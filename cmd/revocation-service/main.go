@@ -7,7 +7,9 @@
 //
 // This exists so the ledger backend is measured against a FAIR baseline rather
 // than a strawman. It is deliberately the fast, simple, centralized design: one
-// in-memory map, one writer, no consensus, no replication, no persistence. Those
+// in-memory map, one writer, no consensus, no replication, no persistence. Each
+// record must carry the agent's role (its manifest name), which the gateway
+// compares with the token's client_id after the status check. Those
 // omissions are the point — they are exactly what a multi-org ordered ledger buys
 // and charges for, and the experiment's job is to price that difference.
 //
@@ -34,6 +36,7 @@ type agentRecord struct {
 	Depth          int      `json:"depth"`
 	ChainExpiresAt string   `json:"chain_expires_at"`
 	Scope          []string `json:"scope"`
+	Role           string   `json:"role"` // manifest name == Keycloak client_id; the gateway binds the token to it
 }
 
 // store is the single-writer in-memory state. A RWMutex is the right primitive

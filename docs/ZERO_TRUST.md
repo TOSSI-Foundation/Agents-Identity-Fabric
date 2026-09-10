@@ -48,11 +48,11 @@ Against the seven tenets of SP 800-207 §2.1.
 |---|---|---|---|
 | 1 | All data sources and computing services are treated as resources | **Met** | The MCP tool server is the protected resource, and since 2026-08-04 it refuses any connection not presenting the gateway's Fabric-issued certificate. See §5.1 |
 | 2 | All communication is secured regardless of network location | **Met** | mTLS with `RequireAndVerifyClientCert` (`gateway/mtls.go:41`), TLS 1.3 floor (`:45`), full chain verification against the Fabric CA root (`:75`), DPoP sender-constrained tokens (RFC 9449). No path grants trust by network position |
-| 3 | Access granted on a per-session basis | **Exceeded** | Verification is per-**request**, not per-session. Every call re-runs all five checks (`gateway/checker.go:299`). There is no session object to reuse |
-| 4 | Access determined by dynamic policy including observable state | **Partial** | Policy consumes identity, token entitlement, ledger-derived delegation depth and effective scope, chain expiry, and request parameters (`gateway/checker.go:393-410`). It consumes no behavioural, environmental, or asset-state attributes. See §5.3 |
+| 3 | Access granted on a per-session basis | **Exceeded** | Verification is per-**request**, not per-session. Every call re-runs all five checks (`gateway/checker.go:300`). There is no session object to reuse |
+| 4 | Access determined by dynamic policy including observable state | **Partial** | Policy consumes identity, token entitlement, ledger-derived delegation depth and effective scope, chain expiry, and request parameters (`gateway/checker.go:430-447`). It consumes no behavioural, environmental, or asset-state attributes. See §5.3 |
 | 5 | The enterprise monitors the integrity and security posture of all assets | **Not met** | There is no attestation of the agent runtime or its host. A certificate proves identity, never health. See §5.4 |
 | 6 | Authentication and authorization are dynamic and strictly enforced before access | **Partial** | Strictly enforced and fail-closed — every error path returns before the proxy call, and `default allow := false` (`policy/gateway.rego:6`) means an undefined rule denies. But a cache hit (`gateway/fabric.go:221`) skips the revocation query for up to `HLFCacheTTL`. See §5.2 |
-| 7 | Collect state and use it to improve security posture | **Partial** | Per-check latency histograms, outcome counters, and ECDSA-signed decision records on every allow and deny (`gateway/decision.go:116`); an allow whose record cannot be signed is refused rather than proxied (`gateway/checker.go:444-454`). Nothing yet consumes them to adapt policy — the loop is open |
+| 7 | Collect state and use it to improve security posture | **Partial** | Per-check latency histograms, outcome counters, and ECDSA-signed decision records on every allow and deny (`gateway/decision.go:116`); an allow whose record cannot be signed is refused rather than proxied (`gateway/checker.go:481-491`). Nothing yet consumes them to adapt policy — the loop is open |
 
 **Score: 5½ of 7**, with the two clean misses (5, and the enforcement half of 1)
 both traceable to named, specific causes rather than to hand-waving. (Tenet 1 was
@@ -140,7 +140,7 @@ server, and `mcp-demo` used to listen with a plain `ListenAndServe` — no TLS,
 no client authentication — granting access to anything that sent
 `X-HLF-Verified: true` (the check is still at `mcp-demo/main.go:194`; what
 changed is who can reach it). The gateway strips and re-sets those headers on
-every forwarded request (`gateway/checker.go:474-488`) so a *client* could never
+every forwarded request (`gateway/checker.go:511-525`) so a *client* could never
 spoof them through the gateway, but that defence was irrelevant to a caller that
 never used the gateway at all.
 
