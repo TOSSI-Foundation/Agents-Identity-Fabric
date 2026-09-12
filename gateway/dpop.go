@@ -34,7 +34,7 @@ type dpopCheck struct {
 func newDPoPChecker(maxAge time.Duration) *dpopCheck {
 	c := &dpopCheck{
 		maxAge:      maxAge,
-		replayCache: newJTICache(),
+		replayCache: newJTICache(2 * maxAge),
 	}
 	// Start background cleanup goroutine for the replay cache.
 	go c.replayCache.cleanupLoop(context.Background())
@@ -60,6 +60,9 @@ func newDPoPChecker(maxAge time.Duration) *dpopCheck {
 // FAIL-CLOSED: every error path returns ("", error). The returned jkt is only
 // non-empty when all checks pass.
 func (d *dpopCheck) Check(r *http.Request, htm, htu string) (string, error) {
+	if len(r.Header.Values("DPoP")) > 1 {
+		return "", fmt.Errorf("more than one DPoP header")
+	}
 	proofStr := r.Header.Get("DPoP")
 	if proofStr == "" {
 		return "", fmt.Errorf("DPoP header missing")
@@ -83,6 +86,15 @@ func (d *dpopCheck) Check(r *http.Request, htm, htu string) (string, error) {
 	jwkRaw, ok := rawHeaders["jwk"]
 	if !ok {
 		return "", fmt.Errorf("DPoP header missing 'jwk' field")
+	}
+	jwkMembers, ok := jwkRaw.(map[string]interface{})
+	if !ok {
+		return "", fmt.Errorf("DPoP 'jwk' must be a JSON object")
+	}
+	for _, m := range []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"} {
+		if _, found := jwkMembers[m]; found {
+			return "", fmt.Errorf("DPoP 'jwk' carries private key member %q", m)
+		}
 	}
 	jwkBytes, err := json.Marshal(jwkRaw)
 	if err != nil {
@@ -280,8 +292,8 @@ type jtiEntry struct {
 	expiresAt time.Time
 }
 
-func newJTICache() *jtiCache {
-	return &jtiCache{ttl: 2 * time.Minute} // wider than DPoP maxAge; swept every minute
+func newJTICache(ttl time.Duration) *jtiCache {
+	return &jtiCache{ttl: ttl}
 }
 
 // add attempts to add jti to the cache.

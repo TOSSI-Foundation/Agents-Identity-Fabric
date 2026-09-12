@@ -368,7 +368,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(ctx, "check4_fabric_fail",
 			"error", err.Error(),
 			"agent_did", agentDID)
-		_ = p.emitDecision(pipelineStart, "deny", "fabric", agentDID, "", requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "fabric", agentDID, humanSubOrFallback(claims), requestedAction)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -388,7 +388,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 			"agent_did", agentDID,
 			"token_client_id", claims.ClientID,
 			"ledger_role", fabricRes.Role)
-		_ = p.emitDecision(pipelineStart, "deny", "binding", agentDID, claims.HumanSub, requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "binding", agentDID, humanSubOrFallback(claims), requestedAction)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -403,7 +403,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	if !actionOK {
 		slog.ErrorContext(ctx, "check5_action_invalid",
 			"agent_did", agentDID, "path", r.URL.Path)
-		_ = p.emitDecision(pipelineStart, "deny", "action", agentDID, claims.HumanSub, requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "action", agentDID, humanSubOrFallback(claims), requestedAction)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -418,11 +418,14 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	// or malformed body is only paid for by a caller who already passed checks 1–4.
 	// FAIL-CLOSED: unreadable body → 400, and the request never reaches downstream.
 	params, err := readParams(r, p.cfg.MaxBodyBytes)
+	if err == nil && r.URL.RawQuery != "" {
+		err = fmt.Errorf("query string present; parameters are read only from the body")
+	}
 	if err != nil {
 		slog.ErrorContext(ctx, "check5_params_fail",
 			"error", err.Error(),
 			"agent_did", agentDID)
-		_ = p.emitDecision(pipelineStart, "deny", "params", agentDID, claims.HumanSub, requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "params", agentDID, humanSubOrFallback(claims), requestedAction)
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
@@ -455,7 +458,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 			"scope", claims.Scope,
 			"ledger_scope", fabricRes.LedgerScope,
 			"requested_action", requestedAction)
-		_ = p.emitDecision(pipelineStart, "deny", "opa", agentDID, claims.HumanSub, requestedAction)
+		_ = p.emitDecision(pipelineStart, "deny", "opa", agentDID, humanSubOrFallback(claims), requestedAction)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -501,6 +504,7 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	forwardReq := r.Clone(ctx)
 	forwardReq.Header.Del("Authorization")
 	forwardReq.Header.Del("DPoP")
+	forwardReq.Header.Del("Connection")
 	// Strip all X-Forwarded-* headers; the reverse proxy re-adds its own X-Forwarded-For.
 	for k := range forwardReq.Header {
 		if strings.HasPrefix(strings.ToLower(k), "x-forwarded-") {
@@ -527,15 +531,17 @@ func (p *Pipeline) Run(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, forwardReq)
 }
 
-// extractBearer pulls the raw token from the Authorization: Bearer <token> header.
+// extractBearer pulls the raw token from the Authorization header, under the
+// DPoP scheme of RFC 9449 or the Bearer scheme.
 // Returns empty string if the header is absent or malformed.
 func extractBearer(r *http.Request) string {
 	auth := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(auth, prefix) {
-		return ""
+	for _, prefix := range []string{"DPoP ", "Bearer "} {
+		if strings.HasPrefix(auth, prefix) {
+			return strings.TrimPrefix(auth, prefix)
+		}
 	}
-	return strings.TrimPrefix(auth, prefix)
+	return ""
 }
 
 // deriveAction maps the HTTP method + path to an action string for OPA, and

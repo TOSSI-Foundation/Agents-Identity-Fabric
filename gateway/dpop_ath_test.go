@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,5 +95,56 @@ func TestDPoP_NoBearerRejected(t *testing.T) {
 	r.Header.Set("DPoP", buildProof(t, priv, "POST", htu, athOf("tok")))
 	if _, err := d.Check(r, "POST", htu); err == nil {
 		t.Fatal("proof with no access token must be refused")
+	}
+}
+
+func TestDPoP_RejectsSecondProofHeader(t *testing.T) {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	const htu = "https://gw.test/x"
+	d := newDPoPChecker(60 * time.Second)
+	r, _ := http.NewRequest("POST", htu, nil)
+	r.Header.Set("Authorization", "Bearer tok")
+	r.Header.Add("DPoP", buildProof(t, priv, "POST", htu, athOf("tok")))
+	r.Header.Add("DPoP", buildProof(t, priv, "POST", htu, athOf("tok")))
+	if _, err := d.Check(r, "POST", htu); err == nil {
+		t.Fatal("a request carrying two DPoP headers must be refused")
+	}
+}
+
+func TestDPoP_RejectsPrivateKeyInJWK(t *testing.T) {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	const htu = "https://gw.test/x"
+	signed := strings.SplitN(buildProof(t, priv, "POST", htu, athOf("tok")), ".", 2)[1]
+	hdr, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "dpop+jwt",
+		"jwk": map[string]string{"kty": "EC", "crv": "P-256",
+			"x": b64u(coord(priv.PublicKey.X)), "y": b64u(coord(priv.PublicKey.Y)), "d": b64u(coord(priv.D))}})
+	d := newDPoPChecker(60 * time.Second)
+	r, _ := http.NewRequest("POST", htu, nil)
+	r.Header.Set("Authorization", "Bearer tok")
+	r.Header.Set("DPoP", b64u(hdr)+"."+signed)
+	if _, err := d.Check(r, "POST", htu); err == nil || !strings.Contains(err.Error(), "private key member") {
+		t.Fatalf("a proof whose jwk carries the private key must be refused for that reason, got %v", err)
+	}
+}
+
+func TestDPoP_AcceptsDPoPAuthorizationScheme(t *testing.T) {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	const htu = "https://gw.test/x"
+	d := newDPoPChecker(60 * time.Second)
+	r, _ := http.NewRequest("POST", htu, nil)
+	r.Header.Set("Authorization", "DPoP tok")
+	r.Header.Set("DPoP", buildProof(t, priv, "POST", htu, athOf("tok")))
+	if jkt, err := d.Check(r, "POST", htu); err != nil || jkt == "" {
+		t.Fatalf("a token sent under the DPoP scheme must be accepted, got jkt=%q err=%v", jkt, err)
+	}
+	if got := extractBearer(r); got != "tok" {
+		t.Fatalf("extractBearer under the DPoP scheme = %q, want tok", got)
+	}
+}
+
+func TestDPoP_ReplayRetentionCoversAcceptanceWindow(t *testing.T) {
+	d := newDPoPChecker(90 * time.Second)
+	if d.replayCache.ttl != 180*time.Second {
+		t.Fatalf("a proof is accepted for twice the maximum age, so jti retention must be 3m0s, got %v", d.replayCache.ttl)
 	}
 }

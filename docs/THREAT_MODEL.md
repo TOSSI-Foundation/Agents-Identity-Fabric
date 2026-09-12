@@ -65,22 +65,26 @@ its backing database/admin credentials) is compromised, an attacker can mint
 tokens with arbitrary `scope`, `human_sub`, and `cnf.jkt` claims — Check 3
 passes on request, with claims of the attacker's choosing.
 
-**The SecurityOrgMSP identity.** The only identity every write-gated
-chaincode function accepts: `RegisterAgent` and `UpdateAgentStatus`
-(`chaincode/agentregistry/agentregistry.go:50-52,124-126`), `RevokeAgent` and
+**The system-provisioner identity.** The only identity every write-gated
+chaincode function accepts: a `SecurityOrgMSP` certificate that carries the
+`role=system-provisioner` attribute. `RegisterAgent` and `UpdateAgentStatus`
+(`chaincode/agentregistry/agentregistry.go:50-55,127-132`), `RevokeAgent` and
 `RevokeDelegation` on RevocationMgr
-(`chaincode/revocationmgr/revocationmgr.go:37-39,84-86`), and both
+(`chaincode/revocationmgr/revocationmgr.go:37-42,87-92`), and both
 `RecordDelegation`
-(`chaincode/delegationchain/delegationchain.go:205-207`) and
+(`chaincode/delegationchain/delegationchain.go:205-210`) and
 `RevokeDelegation`
-(`chaincode/delegationchain/delegationchain.go:310-312`) on DelegationChain.
+(`chaincode/delegationchain/delegationchain.go:313-318`) on DelegationChain
+check both. Agents are `SecurityOrgMSP` clients too, but their certificates
+carry no custom attributes (`identity-service/ca.go:97-99`), so an agent's own
+key cannot write.
 `RecordDelegation` was the one ungated entry point until the check was added;
 before that, any organization able to write to the channel could mint a root
 delegation edge, and the on-chain invariants constrained only what such an edge
 could *say*, never who could create one. Whoever holds this identity can
 register a bogus agent as `active`, un-revoke a revoked one, mint a delegation
 edge, or revoke a legitimate one at will. The entire ledger's authority rests on
-this one MSP identity being held only by trusted operators.
+this one identity being held only by trusted operators.
 
 **The provisioner identity the gateway uses to query the ledger.** This is
 the same SecurityOrgMSP identity above, not a separately-scoped one. As
@@ -92,15 +96,13 @@ default to the identical keypair
 in each service's `volumes:`). The gateway code only
 ever calls `EvaluateWithContext` — never `Submit` — for `GetAgent`,
 `CheckRevocationStatus`, and `GetChainInfo`
-(`gateway/fabric.go:236,257,308`). But that restraint is a client-side
+(`gateway/fabric.go:237,258,314`). But that restraint is a client-side
 choice, not a permission the peer enforces separately from MSP membership:
-Fabric's chaincode checks only `ctx.GetClientIdentity().GetMSPID() ==
-"SecurityOrgMSP"`, not which service is calling or whether the call is
-Evaluate or Submit. **A compromised gateway container has the same
+Fabric's chaincode checks the MSP and the provisioner role attribute, not
+which service is calling or whether the call is Evaluate or Submit. **A compromised gateway container has the same
 ledger-write power as identity-service** — register, revoke, un-revoke —
-not merely read access. Splitting this into two distinctly-scoped identities
-would still not fix it without chaincode-level ACLs finer than "any
-SecurityOrgMSP member," since that's the only gate that exists today.
+not merely read access. Enrolling the gateway as a separate identity without the role attribute
+would leave it read-only, since the role is what every write checks.
 
 **The OPA policy bundle.** Loaded once at startup from `OPA_BUNDLE_PATH`
 (`gateway/opa.go:28-73`, mounted read-only by the gateway service's
@@ -204,9 +206,8 @@ still close it. See the snippets below.
   copy of the same keypair by necessity (it performs the writes the gateway
   never does). A real deployment should issue the gateway a separately
   enrolled identity so credential compromise is at least attributable —
-  though as noted in §1, Fabric's `SecurityOrgMSP`-only ACL model means a
-  separate identity is still not a narrower one without chaincode-level
-  changes.
+  and, since every chaincode write requires the provisioner's role attribute, a
+  separate identity enrolled without it would be read-only.
 - **Keycloak and the Fabric peer are reachable only from trusted-tier
   services (the gateway and identity-service), never from agent-facing or
   downstream-tool networks.** In the current compose file this is only

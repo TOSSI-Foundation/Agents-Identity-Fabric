@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -923,7 +927,7 @@ func TestOPAStubPolicy_Deny(t *testing.T) {
 // TestJTICache_ReplayProtection verifies that the replay cache returns true
 // on first insert and false on subsequent insert (same jti).
 func TestJTICache_ReplayProtection(t *testing.T) {
-	cache := newJTICache()
+	cache := newJTICache(2 * time.Minute)
 
 	// First time: should be accepted.
 	ok := cache.add("jti-abc-123")
@@ -995,4 +999,82 @@ func TestBuildHTU(t *testing.T) {
 	assert.Equal(t, "http://gateway.example.com/invoices", htu,
 		"htu must not include query string")
 	assert.NotContains(t, htu, "?", "htu must not contain query parameters")
+}
+
+func tokenRequest(target string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	r.Header.Set("Authorization", "Bearer tok")
+	return r
+}
+
+func passingPipeline(t *testing.T, downstreamURL string, opa *mockOPA) *Pipeline {
+	t.Helper()
+	p, err := newPipeline(&config{DownstreamURL: downstreamURL, MaxDelegationDepth: 3},
+		&mockMTLS{did: "did:fabric:agent:agent-001"},
+		&mockDPoP{jkt: "test-jkt-abc"},
+		&mockJWT{claims: &TokenClaims{Sub: "service-account-uuid", Scope: "invoices", JKT: "test-jkt-abc", Active: true}},
+		&mockFabric{result: &FabricResult{Depth: 1}},
+		opa,
+	)
+	require.NoError(t, err)
+	return p
+}
+
+func TestPipeline_QueryStringDenied_400(t *testing.T) {
+	reached := false
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer downstream.Close()
+
+	w := httptest.NewRecorder()
+	passingPipeline(t, downstream.URL, &mockOPA{}).Run(w, tokenRequest("/invoices?limit=100000"))
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.False(t, reached, "a query string is never evaluated by the policy, so it must not be forwarded")
+}
+
+func TestPipeline_ConnectionHeaderCannotStripTrustHeaders(t *testing.T) {
+	var got http.Header
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer downstream.Close()
+
+	w := httptest.NewRecorder()
+	r := tokenRequest("/invoices")
+	r.Header.Set("Connection", "X-Agent-DID, X-HLF-Verified, X-Human-Sub")
+	passingPipeline(t, downstream.URL, &mockOPA{}).Run(w, r)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, "did:fabric:agent:agent-001", got.Get("X-Agent-DID"))
+	assert.Equal(t, "true", got.Get("X-HLF-Verified"))
+	assert.Equal(t, "service-account-uuid", got.Get("X-Human-Sub"))
+}
+
+func TestPipeline_DenyRecordCarriesTokenSubject(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	w := httptest.NewRecorder()
+	passingPipeline(t, "http://127.0.0.1:1", &mockOPA{err: errors.New("scope")}).Run(w, tokenRequest("/invoices"))
+	require.Equal(t, http.StatusForbidden, w.Code)
+
+	var rec DecisionRecord
+	for _, line := range bytes.Split(logs.Bytes(), []byte("\n")) {
+		var entry struct {
+			Msg    string `json:"msg"`
+			Record string `json:"record"`
+		}
+		if json.Unmarshal(line, &entry) == nil && entry.Msg == "decision_record" {
+			require.NoError(t, json.Unmarshal([]byte(entry.Record), &rec))
+		}
+	}
+	assert.Equal(t, "deny", rec.Decision)
+	assert.Equal(t, "opa", rec.FailedCheck)
+	assert.Equal(t, "service-account-uuid", rec.HumanSub, "once check 3 has verified the token, a denial is attributed to its subject")
 }

@@ -234,7 +234,7 @@ func (f *fabricCheck) Check(ctx context.Context, agentDID string) (*FabricResult
 	// ── Step 1: GetAgent → check status == "active" ───────────────────────────
 	// Pass queryCtx so the request-level deadline/cancellation propagates to the peer.
 	// FAIL-CLOSED: any error (peer down, timeout, context cancelled) → deny.
-	agentBytes, err := f.agentRegistry.EvaluateWithContext(queryCtx, "GetAgent", client.WithArguments(agentDID))
+	agentBytes, err := f.agentRegistry.EvaluateWithContext(queryCtx, "GetAgent", client.WithArguments(agentDID), client.WithEndorsingOrganizations(f.cfg.MSPID))
 	if err != nil {
 		// FAIL-CLOSED: peer error, timeout, peer unreachable → deny.
 		return nil, fmt.Errorf("agentregistry.GetAgent failed for %s: %w", agentDID, err)
@@ -255,7 +255,7 @@ func (f *fabricCheck) Check(ctx context.Context, agentDID string) (*FabricResult
 	// then UpdateAgentStatus flips agentregistry to "revoked". If that second
 	// write fails, agentregistry still says "active" — but RevocationMgr already
 	// says revoked, and that MUST win. FAIL-CLOSED: query error OR revoked → deny.
-	revBytes, err := f.revocationMgr.EvaluateWithContext(queryCtx, "CheckRevocationStatus", client.WithArguments(agentDID))
+	revBytes, err := f.revocationMgr.EvaluateWithContext(queryCtx, "CheckRevocationStatus", client.WithArguments(agentDID), client.WithEndorsingOrganizations(f.cfg.MSPID))
 	if err != nil {
 		return nil, fmt.Errorf("revocationmgr.CheckRevocationStatus failed for %s: %w", agentDID, err)
 	}
@@ -311,7 +311,7 @@ func (f *fabricCheck) queryChainInfo(ctx context.Context, agentDID string) (*Fab
 	maxDepthStr := fmt.Sprintf("%d", f.cfg.MaxDelegationDepth)
 	// Pass ctx so request-level cancellation propagates to the peer call.
 	// FAIL-CLOSED: any error → deny.
-	result, err := f.delegationChain.EvaluateWithContext(ctx, "GetChainInfo", client.WithArguments(agentDID, maxDepthStr))
+	result, err := f.delegationChain.EvaluateWithContext(ctx, "GetChainInfo", client.WithArguments(agentDID, maxDepthStr), client.WithEndorsingOrganizations(f.cfg.MSPID))
 	if err != nil {
 		return nil, fmt.Errorf("delegationchain.GetChainInfo: %w", err)
 	}

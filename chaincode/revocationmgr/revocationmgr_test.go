@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/x509"
+	"errors"
 	"testing"
 
 	"github.com/hyperledger/fabric-chaincode-go/pkg/cid"
@@ -15,13 +16,19 @@ import (
 // MockClientIdentity for revocation tests.
 type MockClientIdentity struct {
 	mspID string
+	role  string
 }
 
 func (m *MockClientIdentity) GetMSPID() (string, error)                      { return m.mspID, nil }
 func (m *MockClientIdentity) GetID() (string, error)                         { return "mockID", nil }
 func (m *MockClientIdentity) GetX509Certificate() (*x509.Certificate, error) { return nil, nil }
 func (m *MockClientIdentity) GetAttributeValue(string) (string, bool, error) { return "", false, nil }
-func (m *MockClientIdentity) AssertAttributeValue(string, string) error      { return nil }
+func (m *MockClientIdentity) AssertAttributeValue(attrName, attrValue string) error {
+	if attrName == "role" && m.role == attrValue {
+		return nil
+	}
+	return errors.New("attribute " + attrName + " does not have value " + attrValue)
+}
 
 // Compile-time check that MockClientIdentity satisfies cid.ClientIdentity.
 var _ cid.ClientIdentity = (*MockClientIdentity)(nil)
@@ -46,7 +53,7 @@ func newMockCtx(mspID string) *MockTransactionContext {
 	stub.TxTimestamp = &timestamppb.Timestamp{Seconds: 1750291200}
 	return &MockTransactionContext{
 		stub:     stub,
-		identity: &MockClientIdentity{mspID: mspID},
+		identity: &MockClientIdentity{mspID: mspID, role: "system-provisioner"},
 	}
 }
 
@@ -115,4 +122,20 @@ func TestCheckRevocationStatus_DelegationRevoked(t *testing.T) {
 	revoked, err := c.CheckRevocationStatus(ctx, "deleg-revoked")
 	require.NoError(t, err)
 	assert.True(t, revoked)
+}
+
+func TestRevokeAgent_RequiresProvisionerRole(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	ctx.identity.role = ""
+	err := (&RevocationMgrContract{}).RevokeAgent(ctx, "did:agent:900", "compromised")
+	require.Error(t, err, "an agent certificate belongs to SecurityOrgMSP but carries no provisioner role")
+	assert.Contains(t, err.Error(), "system-provisioner")
+}
+
+func TestRevokeDelegation_RequiresProvisionerRole(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	ctx.identity.role = ""
+	err := (&RevocationMgrContract{}).RevokeDelegation(ctx, "deleg-900", "compromised")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "system-provisioner")
 }

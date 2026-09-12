@@ -47,7 +47,7 @@ invoke_cc() {
     args_json='"Args":["'"${fn}"'"]'
   fi
 
-  docker exec "${CLI}" peer chaincode invoke \
+  docker exec -e CORE_PEER_MSPCONFIGPATH="${PEER_BASE}/organizations/peerOrganizations/securityorg.example.com/users/system-provisioner@securityorg.example.com/msp" "${CLI}" peer chaincode invoke \
     -o "${ORDERER_ADDR}" \
     --ordererTLSHostnameOverride orderer.example.com \
     --tls \

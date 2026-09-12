@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-09-13 — Chaincode writes need the provisioner's role; DPoP and forwarding hardening
+
+- **Chaincode writes.** Every write function checked only the caller's MSP, and
+  agents are enrolled as `SecurityOrgMSP` clients, so an agent's own certificate
+  key could register, revoke, or mint a root edge directly on the peers. All six
+  writes now also require the `role=system-provisioner` attribute that
+  `bootstrap-provisioner.sh` places in the provisioner's enrollment certificate;
+  agent certificates carry no custom attributes. `tests/verify-chaincode.sh`
+  writes as the provisioner and asserts that SecurityOrg's admin, which lacks
+  the role, is refused. Deployed chaincode must be upgraded to take effect.
+- **Ledger reads.** Check 4's three queries pass
+  `WithEndorsingOrganizations(MSP_ID)`, so the Fabric Gateway service fails
+  them rather than evaluate them on another organization's peer.
+- **DPoP.** A request with more than one `DPoP` header is refused, as is a proof
+  whose `jwk` carries private key members (RFC 9449 §4.3). The token is read
+  under the `DPoP` scheme as well as `Bearer`. `jti` retention is twice
+  `DPOP_MAX_AGE`, the span over which a proof is accepted, instead of a fixed
+  two minutes.
+- **Forwarding.** The client's `Connection` header is deleted before the trust
+  headers are written, so it can no longer name them for the reverse proxy to
+  remove. A request with a query string is refused with 400 (`params` record),
+  since the policy evaluates only the body.
+- **Deny records.** Once check 3 has verified the token, a denial records the
+  token's `human_sub`, or its `sub` when it has none, as allow records do.
+
 ## 2026-09-09 — Bind the token to the certificate identity; strict action names
 
 Two bindings the pipeline did not make, found by the paper's final review and

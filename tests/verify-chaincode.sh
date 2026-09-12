@@ -16,7 +16,9 @@ bad()  { printf "  ${RED}FAIL${NC}  %s\n     got: %s\n" "$1" "$2"; FAIL=$((FAIL+
 # invoke <cc> <fn> <args-json-array-inner>  -> writes combined output to stdout
 invoke() {
   local cc=$1 fn=$2 args=$3
-  docker exec cli peer chaincode invoke \
+  docker exec \
+    -e CORE_PEER_MSPCONFIGPATH=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/users/system-provisioner@securityorg.example.com/msp \
+    cli peer chaincode invoke \
     -o orderer.example.com:7050 --tls \
     --cafile /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem \
     -C "$CH" -n "$cc" -c "{\"function\":\"$fn\",\"Args\":[$args]}" \
@@ -47,6 +49,17 @@ invoke_as_business() {
     -e CORE_PEER_TLS_ROOTCERT_FILE=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/tls/ca.crt \
     -e CORE_PEER_MSPCONFIGPATH=/opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/businessorg.example.com/users/Admin@businessorg.example.com/msp \
     cli peer chaincode invoke \
+    -o orderer.example.com:7050 --tls \
+    --cafile /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem \
+    -C "$CH" -n "$cc" -c "{\"function\":\"$fn\",\"Args\":[$args]}" \
+    --peerAddresses peer0.securityorg.example.com:7051 --tlsRootCertFiles /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls/ca.crt \
+    --peerAddresses peer0.businessorg.example.com:9051 --tlsRootCertFiles /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/tls/ca.crt \
+    --waitForEvent 2>&1
+}
+
+invoke_as_security_admin() {
+  local cc=$1 fn=$2 args=$3
+  docker exec cli peer chaincode invoke \
     -o orderer.example.com:7050 --tls \
     --cafile /opt/gopath/src/github.com/hyperledger/fabric/peer/organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem \
     -C "$CH" -n "$cc" -c "{\"function\":\"$fn\",\"Args\":[$args]}" \
@@ -123,6 +136,14 @@ else bad "RecordDelegation must refuse a non-SecurityOrgMSP caller" "$(head -c 2
 info=$(query delegationchain GetChainInfo "\"did:fabric:agent:MSP$R\",\"5\"")
 if grep -q '"valid":false' <<<"$info"; then ok "the refused mint wrote no state"
 else bad "a refused mint must not commit an edge" "$info"; fi
+
+out=$(invoke_as_security_admin delegationchain RecordDelegation "\"d-role-$R\",\"mallory@corp\",\"did:fabric:agent:ROLE$R\",\"3\",\"read_invoices\",\"$ISS\",\"$FUT\"")
+if grep -q "only the system-provisioner identity" <<<"$out"; then ok "a SecurityOrgMSP identity without the provisioner role cannot mint an edge"
+else bad "RecordDelegation must refuse a SecurityOrgMSP caller without the provisioner role" "$(head -c 200 <<<"$out")"; fi
+
+out=$(invoke_as_security_admin revocationmgr RevokeAgent "\"did:fabric:agent:A$R\",\"role gate\"")
+if grep -q "only the system-provisioner identity" <<<"$out"; then ok "a SecurityOrgMSP identity without the provisioner role cannot revoke an agent"
+else bad "RevokeAgent must refuse a SecurityOrgMSP caller without the provisioner role" "$(head -c 200 <<<"$out")"; fi
 
 echo "── Phase A: determinism across endorsers ────────────────────────────"
 # The real test of GetTxTimestamp(): query the SAME state from two different

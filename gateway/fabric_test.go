@@ -126,3 +126,27 @@ func TestFabricCheck_InactiveRegistry_Denies(t *testing.T) {
 func futureRFC3339() string {
 	return time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
 }
+
+type optionCountingQuerier struct {
+	resp  []byte
+	calls []int
+}
+
+func (q *optionCountingQuerier) EvaluateWithContext(_ context.Context, _ string, opts ...client.ProposalOption) ([]byte, error) {
+	q.calls = append(q.calls, len(opts))
+	return q.resp, nil
+}
+
+func TestFabricCheck_QueriesArePinnedToOwnOrganization(t *testing.T) {
+	reg := &optionCountingQuerier{resp: mustJSON(t, agentRecord{DID: "did:fabric:agent:x", Status: "active", Role: "agent-x"})}
+	rev := &optionCountingQuerier{resp: []byte("false")}
+	deleg := &optionCountingQuerier{resp: mustJSON(t, chainInfo{Valid: true, Depth: 1, ExpiresAt: futureRFC3339(), Scope: []string{"action_a"}})}
+
+	_, err := newTestFabricCheck(reg, rev, deleg).Check(context.Background(), "did:fabric:agent:x")
+	require.NoError(t, err)
+
+	for name, q := range map[string]*optionCountingQuerier{"GetAgent": reg, "CheckRevocationStatus": rev, "GetChainInfo": deleg} {
+		require.Len(t, q.calls, 1, name)
+		assert.Equal(t, 2, q.calls[0], "%s must carry its arguments and the endorsing-organization pin", name)
+	}
+}

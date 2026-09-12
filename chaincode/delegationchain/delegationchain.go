@@ -205,6 +205,9 @@ func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionCo
 	if mspID != "SecurityOrgMSP" {
 		return 0, fmt.Errorf("only SecurityOrgMSP may record delegations, got %s", mspID)
 	}
+	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil {
+		return 0, fmt.Errorf("only the system-provisioner identity may record delegations: %w", roleErr)
+	}
 
 	now, err := txTime(ctx)
 	if err != nil {
@@ -309,6 +312,9 @@ func (c *DelegationChainContract) RevokeDelegation(ctx contractapi.TransactionCo
 	}
 	if mspID != "SecurityOrgMSP" {
 		return fmt.Errorf("only SecurityOrgMSP may revoke delegations, got %s", mspID)
+	}
+	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil {
+		return fmt.Errorf("only the system-provisioner identity may revoke delegations: %w", roleErr)
 	}
 
 	edgeBytes, err := ctx.GetStub().GetState("DELEG_" + id)

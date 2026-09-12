@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -18,13 +19,19 @@ import (
 // MockClientIdentity for delegation tests.
 type MockClientIdentity struct {
 	mspID string
+	role  string
 }
 
 func (m *MockClientIdentity) GetMSPID() (string, error)                      { return m.mspID, nil }
 func (m *MockClientIdentity) GetID() (string, error)                         { return "mockID", nil }
 func (m *MockClientIdentity) GetX509Certificate() (*x509.Certificate, error) { return nil, nil }
 func (m *MockClientIdentity) GetAttributeValue(string) (string, bool, error) { return "", false, nil }
-func (m *MockClientIdentity) AssertAttributeValue(string, string) error      { return nil }
+func (m *MockClientIdentity) AssertAttributeValue(attrName, attrValue string) error {
+	if attrName == "role" && m.role == attrValue {
+		return nil
+	}
+	return errors.New("attribute " + attrName + " does not have value " + attrValue)
+}
 
 // Compile-time check that MockClientIdentity satisfies cid.ClientIdentity.
 var _ cid.ClientIdentity = (*MockClientIdentity)(nil)
@@ -52,7 +59,7 @@ func newMockCtx(mspID string) *MockTransactionContext {
 	stub.TxTimestamp = timestamppb.New(time.Now())
 	return &MockTransactionContext{
 		stub:     stub,
-		identity: &MockClientIdentity{mspID: mspID},
+		identity: &MockClientIdentity{mspID: mspID, role: "system-provisioner"},
 	}
 }
 
@@ -567,4 +574,20 @@ func TestRevokeDelegation_UnknownID(t *testing.T) {
 	err := c.RevokeDelegation(ctx, "deleg-nope", "reason")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
+}
+
+func TestRecordDelegation_RequiresProvisionerRole(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	ctx.identity.role = ""
+	_, err := (&DelegationChainContract{}).RecordDelegation(ctx, "deleg-role", "human-sub-1", did("900"), 3, "action_a", "2025-06-19T00:00:00Z", futureTime())
+	require.Error(t, err, "an agent certificate belongs to SecurityOrgMSP but carries no provisioner role")
+	assert.Contains(t, err.Error(), "system-provisioner")
+}
+
+func TestRevokeDelegation_RequiresProvisionerRole(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	ctx.identity.role = ""
+	err := (&DelegationChainContract{}).RevokeDelegation(ctx, "deleg-role", "compromised")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "system-provisioner")
 }

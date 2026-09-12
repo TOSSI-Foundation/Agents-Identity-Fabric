@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/hyperledger/fabric-chaincode-go/pkg/cid"
@@ -16,6 +17,7 @@ import (
 // MockClientIdentity implements cid.ClientIdentity for testing.
 type MockClientIdentity struct {
 	mspID string
+	role  string
 }
 
 func (m *MockClientIdentity) GetMSPID() (string, error) { return m.mspID, nil }
@@ -26,7 +28,12 @@ func (m *MockClientIdentity) GetX509Certificate() (*x509.Certificate, error) {
 func (m *MockClientIdentity) GetAttributeValue(attrName string) (string, bool, error) {
 	return "", false, nil
 }
-func (m *MockClientIdentity) AssertAttributeValue(attrName, attrValue string) error { return nil }
+func (m *MockClientIdentity) AssertAttributeValue(attrName, attrValue string) error {
+	if attrName == "role" && m.role == attrValue {
+		return nil
+	}
+	return errors.New("attribute " + attrName + " does not have value " + attrValue)
+}
 
 // Compile-time check that MockClientIdentity satisfies cid.ClientIdentity.
 var _ cid.ClientIdentity = (*MockClientIdentity)(nil)
@@ -51,7 +58,7 @@ func newMockCtx(mspID string) *MockTransactionContext {
 	stub.TxTimestamp = &timestamppb.Timestamp{Seconds: 1750291200}
 	return &MockTransactionContext{
 		stub:     stub,
-		identity: &MockClientIdentity{mspID: mspID},
+		identity: &MockClientIdentity{mspID: mspID, role: "system-provisioner"},
 	}
 }
 
@@ -174,4 +181,22 @@ func TestAgentJSONRoundTrip(t *testing.T) {
 	var a2 Agent
 	require.NoError(t, json.Unmarshal(b, &a2))
 	assert.Equal(t, a, a2)
+}
+
+func TestRegisterAgent_RequiresProvisionerRole(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	ctx.identity.role = ""
+	err := (&AgentRegistryContract{}).RegisterAgent(ctx, "did:example:900", "hash", "worker", "read", "owner")
+	require.Error(t, err, "an agent certificate belongs to SecurityOrgMSP but carries no provisioner role")
+	assert.Contains(t, err.Error(), "system-provisioner")
+}
+
+func TestUpdateAgentStatus_RequiresProvisionerRole(t *testing.T) {
+	ctx := newMockCtx("SecurityOrgMSP")
+	c := &AgentRegistryContract{}
+	require.NoError(t, c.RegisterAgent(ctx, "did:example:901", "hash", "worker", "read", "owner"))
+	ctx.identity.role = ""
+	err := c.UpdateAgentStatus(ctx, "did:example:901", "suspended")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "system-provisioner")
 }
