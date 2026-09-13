@@ -8,8 +8,9 @@
   writes now also require the `role=system-provisioner` attribute that
   `bootstrap-provisioner.sh` places in the provisioner's enrollment certificate;
   agent certificates carry no custom attributes. `tests/verify-chaincode.sh`
-  writes as the provisioner and asserts that SecurityOrg's admin, which lacks
-  the role, is refused. Deployed chaincode must be upgraded to take effect.
+  writes as the provisioner, whose MSP now receives the organization's NodeOU
+  `config.yaml` from `bootstrap-provisioner.sh` so the peer CLI can load it, and
+  asserts that SecurityOrg's admin, which lacks the role, is refused. Deployed chaincode must be upgraded to take effect.
 - **Ledger reads.** Check 4's three queries pass
   `WithEndorsingOrganizations(MSP_ID)`, so the Fabric Gateway service fails
   them rather than evaluate them on another organization's peer.

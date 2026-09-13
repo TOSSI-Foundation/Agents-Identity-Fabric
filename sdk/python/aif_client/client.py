@@ -159,9 +159,9 @@ class AIFAgent:
         req_headers = dict(headers)
         # Fresh DPoP proof bound to this method + URL, new jti each time.
         req_headers["DPoP"] = self._key.proof(method, _htu(url), access_token=token)
-        # NB: the gateway extracts the token with a literal "Bearer " prefix
-        # (gateway/checker.go extractBearer), so use Bearer -- not DPoP -- even
-        # though the token itself is DPoP-bound.
+        # The gateway reads the token under the DPoP or the Bearer scheme
+        # (gateway/checker.go extractBearer); Bearer also works with gateways
+        # that predate the DPoP scheme.
         req_headers["Authorization"] = f"Bearer {token}"
 
         return self._http.request(method, path, content=content, headers=req_headers)

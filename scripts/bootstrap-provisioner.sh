@@ -73,6 +73,8 @@ fabric-ca-client enroll \
   --tls.certfiles "${SECURITY_CA_TLS}"
 
 echo "[INFO] system-provisioner enrolled. MSP at: ${PROVISIONER_HOME}/msp"
+cp "${NETWORK_DIR}/organizations/peerOrganizations/securityorg.example.com/msp/config.yaml" \
+   "${PROVISIONER_HOME}/msp/config.yaml"
 
 ##############################################################################
 # 3. Locate cert and private key
