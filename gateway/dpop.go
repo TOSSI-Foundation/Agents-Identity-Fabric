@@ -45,7 +45,7 @@ func newDPoPChecker(maxAge time.Duration) *dpopCheck {
 //
 // Verified per RFC 9449 §4.3:
 //   - typ header = "dpop+jwt"
-//   - alg is asymmetric (ES256 or RS256)
+//   - alg is one of allowedDPoPAlgs (asymmetric ES, RS and PS families)
 //   - jwk header present and contains public key
 //   - Signature valid against the embedded jwk
 //   - htm matches the HTTP method (uppercase)
@@ -251,9 +251,9 @@ func splitCompact(s string) []string {
 	return parts
 }
 
-// allowedDPoPAlgs are the algorithm identifiers that are asymmetric and
-// appropriate for DPoP per RFC 9449 §4.2. The rejection message is built from
-// this list, so the two cannot drift apart.
+// allowedDPoPAlgs are the asymmetric algorithms accepted for DPoP proofs (RFC 9449
+// §4.2). Both shipped SDKs sign ES256, so keep it if you trim this list. The
+// rejection message is built from the list, so the two cannot drift apart.
 var allowedDPoPAlgs = []string{"ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
 
 func isAllowedDPoPAlg(alg string) bool {

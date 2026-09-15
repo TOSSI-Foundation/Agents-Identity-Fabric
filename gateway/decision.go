@@ -31,7 +31,7 @@ import (
 // the log to the ledger would be the next step and is not built here.
 type decisionSigner struct {
 	key   *ecdsa.PrivateKey
-	keyID string // SHA-256 of the public key, so a verifier can select the right cert
+	keyID string // base64url of the first 8 bytes of SHA-256 over the public key's X and Y
 }
 
 // DecisionRecord is one authorization decision. Field order is part of the signed

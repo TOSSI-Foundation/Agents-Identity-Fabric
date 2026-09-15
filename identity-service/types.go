@@ -44,7 +44,7 @@ type createAgentResp struct {
 	Key     string `json:"key"`  // PEM — caller must store securely; service never returns it again
 }
 
-// flatDelegationReq is accepted by POST /delegations (used by e2e test + seed-demo.sh).
+// flatDelegationReq is accepted by POST /delegations (cmd/provision-agents, e2e test).
 // The agent is identified by DID in the body rather than a URL path segment.
 type flatDelegationReq struct {
 	AgentDID     string `json:"agent_did"`

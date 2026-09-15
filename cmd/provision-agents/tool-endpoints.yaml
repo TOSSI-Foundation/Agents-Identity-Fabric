@@ -1,4 +1,4 @@
-# mcp-tool-endpoints.yaml
+# tool-endpoints.yaml (mounted into the gateway as /app/tool-routes.yaml)
 #
 # Two jobs: (1) provision-agents prints a "Gateway endpoints" summary from
 # this file, and (2) if TOOL_ROUTES_PATH points the gateway at this file,
@@ -9,17 +9,21 @@
 # file, it's fail-closed: a granted action missing from this map gets a 502,
 # not a silent fall-through to DOWNSTREAM_URL.
 #
+# To turn routing on: add TOOL_ROUTES_PATH=/app/tool-routes.yaml to the root
+# .env and run `docker compose up -d gateway`. After editing entries later, run
+# `docker compose restart gateway`. `aif tool add` edits this file for you.
+#
 # Format:
 #
 #   tools:
-#     <tool_name>:             # matches a name in an agent manifest's
-#                               # `tools:` list
+#     <action_name>:           # the derived action the gateway authorizes:
+#                               # POST /x is x, GET /x is read_x
 #       url: "http://backend-host:port"   # base URL, no path -- the
 #                                          # original /<tool_name> path is
 #                                          # preserved when proxying
 #       method: <HTTP method>              # informational, for the summary
 #       description: "<what this tool does>"
 
-gateway_base_url: "http://localhost:9090"
+gateway_base_url: "https://localhost:9090"  # informational only; nothing reads it
 
 tools: {}

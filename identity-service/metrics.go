@@ -1,6 +1,6 @@
-// Prometheus metrics for identity-service. Unlike the gateway, this service
-// has no mTLS requirement on its listener, so /metrics joins the same plain
-// HTTP router as everything else — no second listener needed.
+// Prometheus metrics for identity-service. /metrics is served by the same listener
+// as the API, so with control-plane mTLS on, a scraper needs an allowlisted client
+// certificate. That is why monitoring/prometheus.yml does not scrape it by default.
 package main
 
 import (

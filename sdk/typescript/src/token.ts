@@ -8,8 +8,9 @@
  *    agent's long-lived DPoPKey.
  * 4. Keycloak returns a token whose cnf.jkt is that key's thumbprint.
  *
- * The token is cached and proactively refreshed at 80% of its lifetime so a
- * request never races expiry. The same DPoPKey is used here and at the
+ * The token is cached and refreshed once 80% of its lifetime has passed or 5
+ * seconds before expiry, whichever is later (295 s for a 300 s token); a 401
+ * at the gateway also triggers one refresh and retry. The same DPoPKey is used here and at the
  * gateway, so cnf.jkt stays stable across refreshes.
  */
 

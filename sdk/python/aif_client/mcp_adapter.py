@@ -1,5 +1,5 @@
 """Adapter: lets the gateway forward to a REAL MCP server, not just a plain
-tool server. Sits behind the gateway exactly where du_server.py/mcp-demo do
+tool server. Sits behind the gateway exactly where mcp-demo or your tool server does
 -- same REST + 5-header contract in (docs/TOOL_SERVER_SPEC.md), but instead
 of executing the tool itself, it re-issues the call as a real MCP tools/call
 against a downstream MCP server it spawns over stdio.
@@ -7,7 +7,7 @@ against a downstream MCP server it spawns over stdio.
     python3 -m aif_client.mcp_adapter --port 8484 \\
         --mcp-command "npx -y @modelcontextprotocol/server-filesystem /tmp"
 
-    # mTLS to the gateway, same flags as du_server.py:
+    # with mTLS, so only the gateway can connect:
     python3 -m aif_client.mcp_adapter --port 8484 --mcp-command "..." \\
         --tls-cert tls/server.crt --tls-key tls/server.key --client-ca fabric-ca-root.pem
 
@@ -67,7 +67,7 @@ class MCPSession:
         return "\n".join(b.text for b in result.content if hasattr(b, "text"))
 
 
-ALLOWED_CLIENT_CN = None  # set at startup when mTLS flags are given, same pattern as du_server.py
+ALLOWED_CLIENT_CN = None  # set at startup when mTLS flags are given, like mcp-demo's CN pin
 
 
 def _make_handler(mcp: MCPSession) -> type[BaseHTTPRequestHandler]:

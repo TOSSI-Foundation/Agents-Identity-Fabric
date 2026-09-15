@@ -9,6 +9,12 @@ volumes:
   ca_businessorg:
   ca_auditorg:
 
+# Three Fabric CAs, one per organization. Each starts with the development
+# bootstrap admin `admin:adminpw` (the -b flag below). The password is written
+# into the CA database on first start only, so change it before the first
+# bring-up, in all three commands, in the enroll URLs in scripts/network-up.sh,
+# and in CA_ADMIN_SECRET in docker-compose.yml. Ports are published on all host
+# interfaces; firewall them outside a development machine.
 services:
 
   ca_securityorg:

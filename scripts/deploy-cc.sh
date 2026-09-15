@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# deploy-cc.sh — Install, approve, and commit all three chaincodes via Fabric lifecycle.
-# Idempotent: safe to re-run (checks existing installs/approvals before acting).
+# deploy-cc.sh: install, approve, and commit all three chaincodes via Fabric lifecycle.
+# Run once per new network. It is NOT safe to re-run against committed chaincodes:
+# approving the same sequence again fails. To upgrade deployed chaincode, raise
+# CC_SEQUENCE (and CC_VERSION, which names the package) and run the lifecycle steps
+# again; chaincode/README.md describes the procedure.
 # All peer commands run inside the CLI container; paths are container-side.
 set -euo pipefail
 
@@ -25,10 +28,13 @@ ORDERER_CA="${PEER_BASE}/organizations/ordererOrganizations/example.com/orderers
 
 # Chaincode names
 CC_NAMES=("agentregistry" "delegationchain" "revocationmgr")
-CC_VERSION="1.0"
-CC_SEQUENCE=1
+CC_VERSION="1.0"   # package label suffix; change it when the chaincode code changes
+CC_SEQUENCE=1      # must increase by one for every new definition on a live channel
 
 # Per-org config: "domain MSP_ID port cli_tls_ca cli_admin_msp"
+# Adding an organization: add its line here and its --peerAddresses and
+# --tlsRootCertFiles pair to the commit command below. No endorsement policy is
+# passed, so the channel default from network/configtx.yaml applies.
 PEER_ORGS=(
   "securityorg.example.com SecurityOrgMSP 7051 ${PEER_BASE}/organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls/ca.crt ${PEER_BASE}/organizations/peerOrganizations/securityorg.example.com/users/Admin@securityorg.example.com/msp"
   "businessorg.example.com BusinessOrgMSP 9051 ${PEER_BASE}/organizations/peerOrganizations/businessorg.example.com/peers/peer0.businessorg.example.com/tls/ca.crt ${PEER_BASE}/organizations/peerOrganizations/businessorg.example.com/users/Admin@businessorg.example.com/msp"

@@ -523,7 +523,7 @@ func TestPipeline_HeadersForwarded(t *testing.T) {
 		"Authorization header must NOT be forwarded to downstream MCP")
 	assert.Empty(t, capturedHeaders.Get("DPoP"),
 		"DPoP header must NOT be forwarded to downstream MCP")
-	// X-Forwarded-For is stripped (we don't set our own X-Forwarded-* headers).
+	// Client X-Forwarded-* headers are removed; the reverse proxy then sets its own X-Forwarded-For.
 }
 
 // TestPipeline_BodyReachesDownstream is the regression test for the single most
@@ -642,9 +642,9 @@ func TestOPAStubPolicy_Allow(t *testing.T) {
 // parameter constraint stands between this request and the tool.
 //
 // Uses testdata/policy_params, not testdata/policy: the real policy/gateway.rego
-// ships _param_limits empty by design (a framework file, not a deployment's
-// config), so testing the bound-checking mechanism needs its own populated
-// fixture — see testdata/policy_params/gateway.rego's header comment.
+// ships only two example bounds for other actions, so testing the bound-checking
+// mechanism needs its own populated fixture; see
+// testdata/policy_params/gateway.rego's header comment.
 func TestOPAPolicy_ParamOverCeilingDenies(t *testing.T) {
 	chk, err := newOPAChecker("testdata/policy_params")
 	require.NoError(t, err)

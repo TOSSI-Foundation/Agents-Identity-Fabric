@@ -45,15 +45,15 @@ type config struct {
 	KeycloakURL          string
 	KeycloakRealm        string
 	KeycloakClientID     string // gateway's own client ID for introspection auth
-	KeycloakClientSecret string // required; no default — from KEYCLOAK_GATEWAY_SECRET
+	KeycloakClientSecret string // required, no default: KEYCLOAK_GATEWAY_SECRET from gateway/.env
 
 	// OPA policy bundle directory
 	OPABundlePath string
 
 	// Cache + timing
-	HLFCacheTTL        time.Duration // must be < 30s (revocation-propagation target)
+	HLFCacheTTL        time.Duration // ledger answer reuse; adds up to this much to revocation delay
 	DPoPMaxAge         time.Duration // RFC 9449 proof freshness window
-	MaxDelegationDepth int
+	MaxDelegationDepth int           // compiled in, no env var; see the value in loadConfig
 
 	// MaxBodyBytes caps how much of a request body is buffered for parameter-level
 	// authorization. A body over the cap is REJECTED, not truncated — evaluating a
@@ -112,24 +112,24 @@ func loadConfig() (*config, error) {
 
 		OPABundlePath: env("OPA_BUNDLE_PATH", "../policy"),
 
-		// Env-overridable so the revocation-propagation experiment can sweep it
-		// (HLF_CACHE_TTL=0s disables caching entirely and queries the ledger on
-		// every request — the zero-staleness end of the latency/staleness curve).
+		// HLF_CACHE_TTL (passed through from the root .env by docker-compose.yml)
+		// sets how long a ledger answer is reused. 0s queries the ledger on every
+		// request; a longer TTL lowers ledger load and lengthens revocation delay.
 		HLFCacheTTL:        envDuration("HLF_CACHE_TTL", 25*time.Second),
 		DPoPMaxAge:         envDuration("DPOP_MAX_AGE", 60*time.Second),
-		MaxDelegationDepth: 3,
-		MaxBodyBytes:       1 << 20, // 1 MiB
+		MaxDelegationDepth: 3,       // longest chain accepted. To raise it: edit, rebuild the gateway, and mint root edges with max_delegation_depth >= the new value
+		MaxBodyBytes:       1 << 20, // 1 MiB; a larger body is refused with 400 before policy runs
 
-		// Default to the provisioner identity the gateway already holds for the
-		// ledger — no new secret to provision, no extra step for the operator.
+		// Empty here (plain proxying); docker-compose.yml sets them to the provisioner
+		// cert and key and mcp-demo's self-signed cert. The tool server pins the CN.
 		DownstreamClientCert: env("DOWNSTREAM_CLIENT_CERT", ""),
 		DownstreamClientKey:  env("DOWNSTREAM_CLIENT_KEY", ""),
 		DownstreamCA:         env("DOWNSTREAM_CA", ""),
 
 		TrustAnchor:          env("TRUST_ANCHOR", "fabric"),
 		RevocationServiceURL: env("REVOCATION_SERVICE_URL", "http://revocation-service:8183"),
-		// 5s poll + 5s cache are SEB's measured configuration; matching them is what
-		// makes the baseline a fair comparison rather than a strawman.
+		// TRUST_ANCHOR=polled only: how often cmd/revocation-service is pulled, and how
+		// old the last good snapshot may be before every request is denied.
 		RevocationPollInterval: envDuration("REVOCATION_POLL_INTERVAL", 5*time.Second),
 		RevocationMaxStaleness: envDuration("REVOCATION_MAX_STALENESS", 30*time.Second),
 	}

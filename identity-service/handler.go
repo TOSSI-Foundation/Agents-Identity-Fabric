@@ -194,8 +194,8 @@ func handleRevokeAgent(svc *Service) http.HandlerFunc {
 	}
 }
 
-// POST /delegations — flat body form used by e2e test and seed-demo.sh.
-// Accepts agent_did, from_identity, depth, max_depth, expires_at in the body.
+// POST /delegations: flat body form used by cmd/provision-agents and the e2e test.
+// Body: agent_did, from_identity, scope, max_depth, expires_at (depth is derived).
 func handleFlatDelegation(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		limitBody(w, r)

@@ -193,8 +193,8 @@ func main() {
 	slog.Info("gateway stopped")
 }
 
-// healthzHandler is a simple liveness probe endpoint.
-// It does NOT bypass the 5-check pipeline — it's for infra health only.
+// healthzHandler is a liveness probe. It runs no checks and exposes no tool. On the
+// metrics listener it is plain HTTP; on the main listener TLS still needs a client cert.
 func healthzHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

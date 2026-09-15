@@ -1,8 +1,8 @@
 # Test-only fixture for the params_ok/_param_within and delegation_ok
 # families of tests in pipeline_test.go. Deliberately NOT a symlink to
 # policy/gateway.rego (unlike testdata/policy/, which is): the real file
-# ships _param_limits and _delegate_allowlist EMPTY by design (a framework
-# file, not a deployment's config -- see its own comments) and Rego does not
+# ships _param_limits with two deployment examples and _delegate_allowlist
+# empty, and those values are not what these tests need. Rego does not
 # allow a second file in the same package to override a `:=`-assigned value,
 # only to add alternative ways to satisfy an `if`-rule. Testing either
 # mechanism therefore needs its own populated data, which cannot live in the

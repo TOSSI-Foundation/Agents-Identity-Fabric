@@ -1,7 +1,26 @@
 ################################################################################
-# configtx.yaml — Agent Identity Fabric
+# configtx.yaml: Agent Identity Fabric
 # Fabric 2.5.16 | Single-node Raft orderer (dev-only)
 # Channel: agent-trust-channel
+#
+# configtxgen reads this file when scripts/network-up.sh generates the genesis
+# block and channel artifacts. Editing it later changes nothing on a running
+# channel: recreate the network, or submit a channel configuration update signed
+# by a majority of organization admins.
+#
+# How authority is spread across organizations:
+#   - Each organization below grants Readers, Writers, Admins and Endorsement
+#     to roles of its own MSP (admin, peer, client).
+#   - "MAJORITY Endorsement" (Application section) means a chaincode write is
+#     valid only with endorsements from peers of a majority of organizations:
+#     2 of 3 today, 3 of 4 after adding one. It checks peer signatures on the
+#     simulated result, not who the client is; the chaincode itself limits
+#     writes to SecurityOrgMSP's system-provisioner identity.
+#   - Adding an organization means a new block like &AuditOrg, listing it in
+#     both profiles at the end, and matching CA, peer, enrollment, channel-join
+#     and chaincode-install steps in network/docker-compose-*.yml,
+#     scripts/network-up.sh, scripts/create-channel.sh and scripts/deploy-cc.sh.
+#     network/README.md lists every step.
 ################################################################################
 
 Organizations:
@@ -111,9 +130,15 @@ Application: &ApplicationDefaults
     Admins:
       Type: ImplicitMeta
       Rule: "MAJORITY Admins"
+    # How many organizations must approve a chaincode definition before it can
+    # be committed (scripts/deploy-cc.sh approves for all three).
     LifecycleEndorsement:
       Type: ImplicitMeta
       Rule: "MAJORITY Endorsement"
+    # Default endorsement policy for every chaincode on the channel;
+    # scripts/deploy-cc.sh does not set its own. "ALL Endorsement" would require
+    # every organization. To give one chaincode its own rule instead, pass
+    # --signature-policy to approveformyorg, checkcommitreadiness and commit.
     Endorsement:
       Type: ImplicitMeta
       Rule: "MAJORITY Endorsement"
@@ -136,6 +161,9 @@ Orderer: &OrdererDefaults
         ClientTLSCert: ./organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls/server.crt
         ServerTLSCert: ./organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls/server.crt
 
+  # The orderer cuts a block after BatchTimeout or when BatchSize fills, whichever
+  # comes first. Every ledger write waits for its block, so under light load this
+  # timeout is most of the commit latency (and of the revocation delay).
   BatchTimeout: 2s
   BatchSize:
     MaxMessageCount: 10

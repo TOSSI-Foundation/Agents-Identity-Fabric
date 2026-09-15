@@ -5,12 +5,12 @@ Collapses the per-request auth stack an agent would otherwise hand-roll
 
     from aif_client import AIFAgent
 
-    agent = AIFAgent.from_env("agents/provisioned/web-searcher/agent.env")
-    resp = agent.call("search_web", {"query": "fabric ca"})
+    agent = AIFAgent.from_env("agents/provisioned/my-agent/agent.env")
+    resp = agent.call("example_tool", {"note": "hello"})
 
 For non-Python agents, run the bundled sidecar and speak plain HTTP to it::
 
-    python -m aif_client.proxy --env agents/provisioned/web-searcher/agent.env --port 4001
+    python3 -m aif_client.proxy --env agents/provisioned/my-agent/agent.env --port 4001
 """
 
 from .client import AIFAgent, AIFResponse

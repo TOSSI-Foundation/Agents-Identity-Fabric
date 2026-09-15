@@ -6,10 +6,10 @@ DPoP proofs. They don't have to: run this sidecar and send ordinary HTTP to
 ``127.0.0.1:<port>``. The sidecar attaches mTLS, the DPoP-bound token, and a
 fresh DPoP proof, and forwards to the gateway's full 5-check pipeline.
 
-    python -m aif_client.proxy --env agents/provisioned/web-searcher/agent.env --port 4001
+    python3 -m aif_client.proxy --env agents/provisioned/my-agent/agent.env --port 4001
 
     # then, from anything:
-    curl -X POST http://127.0.0.1:4001/search_web -d '{"query":"fabric ca"}'
+    curl -X POST http://127.0.0.1:4001/example_tool -d '{"note":"hello"}'
 
 Security boundary: binds to 127.0.0.1 only. Any local process can use the
 proxy while it runs -- that is the same trust boundary as an ssh-agent socket.

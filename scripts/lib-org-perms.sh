@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared helper: fixes ownership/permissions on network/organizations and
 # individual cert/key files after Fabric CA containers (running as root)
-# create them, so non-root gateway/mcp-demo containers can read them.
+# create them, so the non-root gateway container (group 65532) can read them.
 
 _perm_helper_image() {
   local candidate

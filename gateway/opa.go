@@ -26,13 +26,13 @@ type opaCheck struct {
 //
 // FAIL-CLOSED at startup: if OPA cannot initialise, the gateway refuses to start.
 func newOPAChecker(bundlePath string) (*opaCheck, error) {
-	// Resolve the bundle path: accept either a .rego file or a directory.
-	// For the stub policy in testdata/, we load the .rego file directly.
-	// For a real bundle directory, we use rego.LoadBundle.
+	// OPA_BUNDLE_PATH may be one .rego file or a directory. For a directory, every
+	// top-level .rego file is loaded as a module (not an OPA bundle; subdirectories
+	// are ignored). Policy is read once here: edits need a gateway restart.
 	var regoOpts []func(*rego.Rego)
 	regoOpts = append(regoOpts, rego.Query("data.gateway.allow"))
 
-	// Try loading as a bundle directory first, fall back to individual files.
+	// Directory first, otherwise treat the path as a single file.
 	if info, err := os.Stat(bundlePath); err == nil && info.IsDir() {
 		// Load all .rego files in the directory.
 		entries, err := os.ReadDir(bundlePath)

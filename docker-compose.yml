@@ -1,4 +1,4 @@
-# Agent Identity Fabric — application layer compose.
+# Agent Identity Fabric: application layer compose.
 # Prerequisites: Fabric network must be running (make fabric-up or scripts/network-up.sh)
 #
 # Services: Keycloak, identity-service, trust gateway, MCP demo server
@@ -26,15 +26,24 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.6.3
-    container_name: keycloak  # Scripts use 'docker exec keycloak' — must match
+    container_name: keycloak  # scripts run 'docker exec keycloak', so keep this name
     command: [start-dev, --import-realm]
+    # oauth/.env (written by scripts/gen-secrets.sh on make app-up) supplies
+    # KEYCLOAK_ADMIN and KEYCLOAK_ADMIN_PASSWORD. Keycloak uses them only when it
+    # creates the master realm on an empty keycloak_data volume, so editing the
+    # file later does not change the admin password. Change it in Keycloak
+    # first, then put the new value in oauth/.env, which cmd/provision-agents
+    # and scripts/gen-gateway-secret.sh read.
     env_file:
       - path: oauth/.env
-        required: false  # Copy oauth/.env.example -> oauth/.env and fill secrets before running
+        required: false
     environment:
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"  # exposes /metrics on the management port (9000) for Prometheus
       KC_HOSTNAME: localhost
+    # Published on all interfaces for development. Agents on other hosts need
+    # 8080 for tokens; 9000 is management only (health, metrics) and can be
+    # bound to 127.0.0.1 in production.
     ports:
       - "8080:8080"
       - "9000:9000"  # Keycloak 26 management interface (health/ready endpoint)
@@ -67,6 +76,10 @@ services:
       CA_URL: "https://ca.securityorg.example.com:7054"
       CA_NAME: "ca-securityorg"
       CA_TLS_CERT: "/app/ca/tls-cert.pem"
+      # Development bootstrap password of the SecurityOrg Fabric CA. To change it,
+      # change it everywhere at once: here, the three `-b admin:adminpw` lines in
+      # network/docker-compose-ca.yml, and the enroll URLs in scripts/network-up.sh.
+      # A CA reads its bootstrap password only when it first creates its database.
       CA_ADMIN_SECRET: "adminpw"
       PEER_ENDPOINT: "peer0.securityorg.example.com:7051"
       PEER_TLS_CERT: "/app/peer-tls/ca.crt"
@@ -74,10 +87,10 @@ services:
       CHANNEL_NAME: "agent-trust-channel"
       WALLET_DIR: "/app/wallet"
       # Control-plane mTLS. identity-service is the most privileged component in
-      # the system (it holds the provisioner identity). It is reachable only on
-      # app_net — no host port is published — and additionally requires a client
-      # cert from the Fabric CA whose CN is on the allowlist below. Provision the
-      # server cert + a caller cert with scripts/gen-secrets.sh (see docs).
+      # the system (it holds the provisioner identity). Every caller must present a
+      # client certificate from the control-plane dev CA that scripts/gen-secrets.sh
+      # creates (identity-service/tls/client-ca.crt) with a CN on the allowlist
+      # below. Separate names with commas.
       IDENTITY_TLS_CERT: "/app/tls/server.crt"
       IDENTITY_TLS_KEY: "/app/tls/server.key"
       IDENTITY_CLIENT_CA: "/app/tls/client-ca.crt"
@@ -85,7 +98,7 @@ services:
       # Per-endpoint control-plane authorization. The allowlist above answers "is
       # this the control plane?"; these answer "may this control-plane identity do
       # THIS?". Both roles are granted to system-provisioner here, so this
-      # deployment behaves exactly as before — but separating register from revoke
+      # deployment behaves exactly as before, but separating register from revoke
       # is now a one-line change plus a second enrolled CN, not a code change.
       # Leaving either unset leaves that role ungated: requireCN returns the
       # handler unwrapped on an empty allowlist, so an upgrade cannot 403 an
@@ -95,7 +108,7 @@ services:
     # Published on LOOPBACK ONLY (never 0.0.0.0): the host-side provisioning
     # tools (aif, provision-agents, make provision) call it at
     # https://127.0.0.1:8082, and mTLS plus the CN allowlists still gate every
-    # caller. Inside app_net the gateway reaches it by service name.
+    # caller. The gateway never calls it.
     ports:
       - "127.0.0.1:8082:8082"
     volumes:
@@ -117,7 +130,11 @@ services:
       dockerfile: Dockerfile
     env_file:
       - path: gateway/.env
-        required: false  # Copy gateway/.env.example -> gateway/.env and fill secrets before running
+        required: false  # rewritten by scripts/gen-gateway-secret.sh on every make app-up
+    # Only KEYCLOAK_GATEWAY_SECRET comes from gateway/.env. To set other gateway
+    # options (DPOP_MAX_AGE, TRUST_ANCHOR, KEYCLOAK_CLIENT_ID and the rest listed in
+    # gateway/README.md), add them under environment: below, then run
+    # `docker compose up -d gateway`.
     environment:
       LISTEN_ADDR: ":9090"
       METRICS_ADDR: ":9091"  # plain HTTP, separate from the mTLS pipeline listener
@@ -132,7 +149,8 @@ services:
       # on DHCP renewal, a wifi change, or moving the stack to another box.
       DOWNSTREAM_URL: "${DOWNSTREAM_URL:-https://mcp-demo:8181}"
       # Gateway->MCP mutual TLS. Reuses the provisioner keypair the gateway already
-      # holds for the ledger, so this adds no new secret and no extra setup step.
+      # holds for the ledger, so the tool server must pin its CN, system-provisioner
+      # (MCP_ALLOWED_CLIENT_CN below).
       DOWNSTREAM_CLIENT_CERT: "${DOWNSTREAM_CLIENT_CERT-/app/keystore/provisioner-cert.pem}"
       DOWNSTREAM_CLIENT_KEY: "${DOWNSTREAM_CLIENT_KEY-/app/keystore/provisioner-key.pem}"
       DOWNSTREAM_CA: "${DOWNSTREAM_CA-/app/mcp-ca/server.crt}"
@@ -148,9 +166,12 @@ services:
       PROVISIONER_KEY_PATH: "/app/keystore/provisioner-key.pem"
       PEER_TLS_CERT: "/app/peer-tls/ca.crt"
       OPA_BUNDLE_PATH: "/app/policy"
+      # How long a ledger answer is reused. Set HLF_CACHE_TTL in the root .env
+      # (0s disables the cache). A revoked agent is refused after the ledger
+      # commit plus up to this long.
       HLF_CACHE_TTL: "${HLF_CACHE_TTL-25s}"
     ports:
-      - "9090:9090"
+      - "9090:9090"  # agent traffic (mTLS + DPoP); use "127.0.0.1:9090:9090" to keep it local
       - "127.0.0.1:9091:9091"   # metrics are unauthenticated; loopback only
     # Makes host.docker.internal resolve to the docker host from inside this
     # container (Docker resolves the "host-gateway" literal itself). Native on
@@ -189,12 +210,13 @@ services:
       # CN matches MCP_ALLOWED_CLIENT_CN may connect. This is what makes "the MCP
       # server accepts connections only from the gateway" an ENFORCED property
       # rather than a deployment assumption (docs/THREAT_MODEL.md §3). Chain
-      # validity alone is not enough — every agent cert is also Fabric-issued —
-      # hence the CN pin.
+      # validity alone is not enough (every agent cert is also Fabric-issued),
+      # hence the CN pin. If any of the three TLS variables is missing, mcp-demo serves
+      # plain HTTP and logs a warning.
       MCP_TLS_CERT: "/app/tls/server.crt"
       MCP_TLS_KEY: "/app/tls/server.key"
       MCP_CLIENT_CA: "/app/ca/ca-cert.pem"
-      MCP_ALLOWED_CLIENT_CN: "system-provisioner"
+      MCP_ALLOWED_CLIENT_CN: "system-provisioner"  # must equal the CN of the gateway's DOWNSTREAM_CLIENT_CERT and of MCP_HEALTH_CERT
       # Credentials for the container healthcheck, which dials /health over the
       # same mTLS path so the probe proves the real boundary works.
       MCP_HEALTH_CERT: "/app/keystore/provisioner-cert.pem"
@@ -236,7 +258,7 @@ services:
     image: grafana/grafana:12.3.1
     container_name: grafana
     environment:
-      GF_AUTH_ANONYMOUS_ENABLED: "true"   # dev/demo only — no auth in front of Grafana
+      GF_AUTH_ANONYMOUS_ENABLED: "true"   # dev/demo only: no auth in front of Grafana
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
     volumes:

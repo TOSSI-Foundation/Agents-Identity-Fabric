@@ -1,5 +1,5 @@
 # Baseline agent: in-scope calls must pass all 5 checks against the
-# server_ops_app tool server (the real deployment on this host).
+# server_ops_app tool server that tests/verify-gateway.py targets (not in this repository).
 #
 # Scope grants get_metrics (read-only, always safe) and scale_service (which
 # policy/gateway.rego constrains via _param_limits: replicas in [1,8]). This

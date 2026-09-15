@@ -49,6 +49,11 @@ fi
 echo "[INFO] Registering system-provisioner with SecurityOrg CA..."
 export FABRIC_CA_CLIENT_HOME="${NETWORK_DIR}/organizations/peerOrganizations/securityorg.example.com"
 
+# role=system-provisioner:ecert is the attribute the chaincode write gate checks
+# (AssertAttributeValue in all six write functions); ":ecert" puts it into the
+# enrollment certificate. Only role is checked: org and can_register are not read
+# anywhere in this repository. Renaming the role means changing it here and in all
+# three chaincodes, then re-enrolling this identity and upgrading the chaincode.
 fabric-ca-client register \
   --caname ca-securityorg \
   --id.name system-provisioner \

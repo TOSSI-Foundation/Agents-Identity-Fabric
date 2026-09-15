@@ -5,7 +5,7 @@ tools through the gateway, no sidecar, no port, no JSON-RPC hand-rolling.
 
 Each request builds a fresh AIFAgent from agent.env rather than caching one at
 startup: AgentConfig.from_env re-reads the file every call, so growing an
-agent's access is `make provision --reprovision` on the manifest -- no bridge
+agent's access is `make provision-reprovision` on the manifest -- no bridge
 restart. A cached AIFAgent would keep using the old, reprovision-invalidated
 cert/secret and start failing tools/call with auth errors.
 """

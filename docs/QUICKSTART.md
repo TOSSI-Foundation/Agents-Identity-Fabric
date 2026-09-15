@@ -1,564 +1,430 @@
-# Quickstart — Agent Identity Fabric
+# Quickstart
 
-This guide walks you from a fresh clone to running agents with cryptographic identities in one sitting. No manual toolchain setup — `make setup` handles everything.
+This guide takes you from a fresh clone to a provisioned agent, an allowed and a denied tool call, the end-to-end test, and a revocation drill, on the development stack that ships with this repository. It uses `make` targets throughout.
 
----
+The `aif` CLI wraps the same targets. If you prefer it, build it once with `make aif-build` (needs Go and `sudo`, see [cmd/aif/README.md](../cmd/aif/README.md)) and use these equivalents:
 
-## What is this?
+| This guide | `aif` equivalent |
+|---|---|
+| `make setup` | `aif setup` |
+| `make up` | `aif up` |
+| `make validate-agents` | `aif validate` |
+| `make provision` | `aif agent agents/my-agent.yaml` |
+| `make status` | `aif status` |
+| `make down` | `aif down` |
 
-Agent Identity Fabric (AIF) gives AI agents cryptographic identities and enforces least-privilege authorization at the infrastructure layer — not by convention or prompt engineering.
-
-Every agent gets an X.509 certificate (like a TLS certificate for a website, but for an AI agent). Every request the agent makes passes through a trust gateway that runs 5 security checks in order before the agent can use any tool. If any check fails, the request is denied immediately and the tool is never reached.
-
-```
-                    ┌─────────────────────────────────────────────────┐
-                    │              TRUST GATEWAY                      │
-                    │                                                 │
-  Agent sends  ───▶ │  [1]mTLS  [2]DPoP  [3]JWT  [4]Fabric  [5]OPA  │
-  request           │                                                 │
-                    │  Fail at any step → DENY (tool never reached)   │
-                    │  All 5 pass       → ALLOW (tool executes)       │
-                    └──────────────────────────┬──────────────────────┘
-                                               │
-                                               ▼
-                                    ┌────────────────────┐
-                                    │ MCP Verification   │
-                                    │ Sink (echoes proof) │
-                                    └────────────────────┘
-```
-
-The 5 checks:
-1. **mTLS** — agent presents its X.509 certificate; gateway verifies it against the Fabric CA root
-2. **DPoP** — agent proves it holds the private key for this specific request (anti token-theft)
-3. **JWT** — Keycloak confirms the OAuth token is active and cryptographically bound to the key from step 2
-4. **Fabric ledger** — Hyperledger Fabric confirms the agent is registered and not revoked
-5. **OPA policy** — Open Policy Agent checks scope, delegation depth, and chain expiry
+`aif agent revoke my-agent` revokes an agent but does not time the propagation the way `make revoke-agent` does.
 
 ---
 
-## Full System Architecture
+## What you will run
 
+Every agent gets an X.509 certificate issued by the Fabric CA and a DPoP-bound OAuth client in Keycloak. Every agent request goes to the trust gateway, which runs five checks and several additional gates in order and stops at the first failure. Only a request that passes all of them reaches the tool server.
+
+```mermaid
+flowchart LR
+    A["Agent<br/>(SDK or local proxy)"] -->|"mTLS + DPoP + token"| G["gateway :9090"]
+    G -->|"check 3: introspection"| K["Keycloak"]
+    G -->|"check 4: ledger read"| F["Hyperledger Fabric"]
+    G -->|"allowed requests only"| M["mcp-demo<br/>(tool server)"]
+    P["make provision"] --> I["identity-service :8082"]
+    P --> K
+    I -->|"enroll and register"| F
 ```
-┌────────────────────────────────────────────────────────────────────┐
-│  LAYER 0 — YOUR AGENTS                                             │
-│                                                                    │
-│  Operator-defined, one manifest per agent (agents/*.yaml)          │
-│  (X.509 cert + DPoP keypair + OAuth2 client + Fabric identity)     │
-└──────────────────────────────┬─────────────────────────────────────┘
-                               │  mTLS + DPoP proof + Bearer token
-                               ▼
-┌────────────────────────────────────────────────────────────────────┐
-│  LAYER 1 — TRUST GATEWAY  (port 9090, mTLS only)                  │
-│                                                                    │
-│  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌─────────┐  ┌────────┐  │
-│  │ Check 1 │→ │ Check 2 │→ │ Check 3 │→ │ Check 4 │→ │Check 5 │  │
-│  │  mTLS   │  │  DPoP   │  │   JWT   │  │ Fabric  │  │  OPA   │  │
-│  └─────────┘  └─────────┘  └─────────┘  └─────────┘  └────────┘  │
-│    401 deny     401 deny     401 deny     401 deny    403 deny     │
-└───────────────────────────────┬────────────────────────────────────┘
-                                │ All 5 pass
-                     ┌──────────┴───────────┐
-                     ▼                      ▼
-          ┌─────────────────┐    ┌─────────────────────────────────┐
-          │ Keycloak 26     │    │  MCP VERIFICATION SINK          │
-          │ OAuth 2.0 AS    │    │  (port 8181, internal only)     │
-          │ DPoP-bound JWTs │    │                                 │
-          │ port 8080       │    │  One neutral route. Performs   │
-          └─────────────────┘    │  no real function — echoes     │
-          ┌─────────────────┐    │  back proof the gateway vetted │
-          │ OPA (embedded)  │    │  the request:                  │
-          │ Rego policies   │    │  Reads gateway headers only:   │
-          └─────────────────┘    │  X-Human-Sub, X-Agent-DID,     │
-                     │           │  X-Agent-Scope,                │
-                     ▼           │  X-Delegation-Depth,           │
-          ┌─────────────────┐    │  X-HLF-Verified                │
-          │ Identity Service│    └─────────────────────────────────┘
-          │ port 8082       │
-          │ POST /agents    │
-          │ POST /delegations│
-          └────────┬────────┘
-                   │
-                   ▼
-          ┌─────────────────────────────────────────────────────┐
-          │ HYPERLEDGER FABRIC 2.5                              │
-          │                                                     │
-          │  AgentRegistry    DelegationChain    RevocationMgr  │
-          │  (is this agent   (valid chain?      (is this agent │
-          │   registered?)     depth <= 3?)       revoked?)     │
-          │                                                     │
-          │  Stores HASHES ONLY — no PII, no raw data on-chain  │
-          │                                                     │
-          │  SecurityOrg CA  BusinessOrg CA  AuditOrg CA        │
-          │  (port 7054)     (port 8054)     (port 9054)        │
-          └─────────────────────────────────────────────────────┘
-```
+
+| Stage | Refused with |
+|---|---|
+| Check 1 mTLS, check 2 DPoP, check 3 token introspection, check 4 ledger | 401 |
+| Token issued to a different agent than the certificate (binding) | 403 |
+| Path is not a valid action name | 403 |
+| Query string present, or body not a JSON object or over 1 MiB | 400 |
+| Check 5 OPA policy | 403 |
+| Per-tool routing on and no route for the action | 502 |
+| Allow decision record could not be signed | 503 |
+
+The gateway runs OPA embedded in its own process. The full pipeline, log events and metrics are in [gateway/README.md](../gateway/README.md#the-request-pipeline).
 
 ---
 
 ## Prerequisites
 
-**The short answer:** just run `make setup` after cloning. It detects your OS and installs everything automatically.
+`make setup` installs part of the toolchain, but not all of it, and it cannot fix Docker permissions. Put these in place first.
 
-`make setup` installs or verifies (idempotent — safe to re-run):
-- **Docker** + Docker Compose v2 (macOS: Docker Desktop; Linux: Docker Engine)
-- **Go 1.26+** (the gateway, identity-service, mcp-demo and both `cmd/` service modules declare `go 1.26.4`; `make provision` runs `go run` in one of them)
-- **Hyperledger Fabric tools** — `peer`, `configtxgen`, `fabric-ca-client` — downloaded from official GitHub releases to `~/fabric-tools/bin/` and added to your PATH permanently
-- **OPA** (Open Policy Agent) binary
-- **jq**, **curl**
+| Requirement | Why | Installed by `make setup`? |
+|---|---|---|
+| Linux, or macOS with bash 4 or newer and GNU coreutils first on `PATH` | The scripts use bash 4 features and GNU `date +%s%N`; macOS ships bash 3.2 ([scripts/README.md](../scripts/README.md#platform-notes)) | No |
+| `make`, `git`, `curl`, `sudo`, `openssl` | `make` runs everything; `openssl` generates the development secrets and certificates | `git` and `curl` only |
+| Docker Engine with Compose v2, daemon running, your user allowed to use it | Every service runs in a container | Docker is installed on supported distributions; the group membership is not set |
+| Go 1.26 or newer on `PATH` in your current shell | `make provision` and `make e2e` run `go` on the host; the service modules declare `go 1.26.4` | Yes (see step 2 for `PATH`) |
+| Python 3.10 or newer with `venv` | The Python SDK and the local proxy | No |
+| PyYAML | `make validate-agents` | No |
+| `jq` and `bc` | `make revoke-agent` | `jq` only |
+| Node 18 or newer (optional) | The TypeScript SDK | No |
 
-`bc` is not installed or checked by `make setup`, but Step 9
-(`make revoke-agent`) requires it — install it separately if it is missing.
+`make setup` also installs OPA and the Fabric binaries (`fabric-ca-client`, `configtxgen`, `peer`) into `~/fabric-tools/bin`.
 
-If a tool is already at the right version, the script prints "already installed" and moves on.
+On Linux, allow your user to run Docker without `sudo`, then start a new login session (log out and back in) so the group applies:
 
-> **Windows users:** Hyperledger Fabric has no native Windows binaries. Install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) (Ubuntu), then follow these instructions inside WSL. Enable Docker Desktop's WSL integration.
+```bash
+sudo usermod -aG docker $USER
+```
 
-> **Apple Silicon (M1/M2/M3):** `make setup` detects `arm64` and downloads the correct `darwin-arm64` Fabric binaries automatically.
+Check it in the new session. The command must print a server version, not a permission error:
+
+```bash
+docker version --format '{{.Server.Version}}'
+```
+
+Without this step, `make setup` reports the Docker daemon as not running and stops before it writes any secret.
+
+> [!NOTE]
+> Windows: Hyperledger Fabric has no native Windows binaries. Install [WSL 2](https://learn.microsoft.com/en-us/windows/wsl/install) with Ubuntu, enable Docker Desktop's WSL integration, and follow this guide inside WSL.
 
 ---
 
-## Step 1 — Clone the repository
+## Step 1: Clone the repository
 
 ```bash
 git clone <repo-url>
-cd agent-identity-fabric
+cd <repo-directory>
 ```
+
+Run every command in this guide from the repository root.
 
 ---
 
-## Step 2 — Install prerequisites and configure secrets
+## Step 2: Install prerequisites and configure secrets
 
 ```bash
 make setup
 ```
 
-This runs two scripts back-to-back:
+This runs two scripts. Both prompt for input, and the installer asks for your `sudo` password when it installs something.
 
-**Part A — `scripts/install-prereqs.sh`** checks every required tool and installs anything missing. Already-installed tools are skipped with "already installed ✓". At the end it prints a summary of what was installed vs. skipped.
+1. `scripts/install-prereqs.sh` checks Docker, Docker Compose, Go, git, curl, jq, OPA and the Fabric binaries, installs what is missing, and prints a summary. A tool that is already present shows as `✓  <tool>  <version>`. If any item is marked `✗` or `⚠`, the script exits with an error and `make setup` stops; fix the item and run `make setup` again.
+2. `scripts/configure-secrets.sh` walks through three groups: `oauth/.env` (Keycloak admin credentials, plus four client secret placeholders that nothing reads), `identity-service/.env` (wallet passphrase), and `gateway/.env` (shown only; `make up` writes it). Missing files are generated with random values and mode 0600.
 
-**Part B — `scripts/configure-secrets.sh`** is an interactive TUI that walks you through three secret groups:
+When it finishes it prints `Setup complete. Run 'aif up' to start the stack.` (the `make` equivalent is `make up`).
 
-```
-  Group 1 of 3 — oauth/.env   (Keycloak admin + agent client secrets)
-  Group 2 of 3 — identity-service/.env   (wallet passphrase)
-  Group 3 of 3 — gateway/.env   (auto-filled by make up — informational only)
-```
+Back up `oauth/.env` and `identity-service/.env`. They are gitignored, and wallet files encrypted with a lost passphrase cannot be decrypted.
 
-For each group, you are shown the current values (masked as `first4****`) and asked whether to keep or regenerate. On a fresh clone, all files are missing — they will be generated with random secrets and written with `chmod 600`.
-
-> **Important:** Back up `oauth/.env` and `identity-service/.env`. They are gitignored and cannot be recovered. Store them in a password manager or secrets vault.
-
-When `make setup` finishes you should see:
-```
-  Setup complete. Run 'aif up' to start the stack.
-```
-
-(The Makefile points at the `aif` CLI. This guide stays on `make` throughout —
-both work. To get `aif` itself, run `make aif-build`, which builds `cmd/aif`
-and symlinks it onto your PATH using `sudo`.)
-
----
-
-## Step 3 — Define your agents
-
-Agent definitions live in `agents/*.yaml`. A fully-commented template is provided:
+On Debian and Ubuntu, Go is installed to `/usr/local/go` and added to `PATH` through `/etc/profile.d/golang.sh`, which only new login shells read. Load it in your current shell and check:
 
 ```bash
-cp agents/_template.yaml agents/my-agent.yaml
+source /etc/profile.d/golang.sh
+go version
 ```
 
-Open `agents/my-agent.yaml` and fill in the fields:
-
-```yaml
-# Unique identifier — used as Fabric DID suffix and Keycloak client ID
-name: my-agent
-
-# Human-readable name shown in Keycloak Admin UI and logs
-display_name: "My Agent"
-
-# AI provider — affects the credential snippet printed after provisioning
-# One of: claude | openai | gemini | codex | custom
-provider: claude
-
-# Model (informational — stored in agent.json for audit, not enforced by the gateway)
-model: claude-sonnet-4-6
-
-# Scopes this agent is permitted to use — any underscore-format name you choose
-scope:
-  - example_tool
-
-# Tools this agent can invoke through the gateway (must match scope names above)
-tools:
-  - example_tool
-
-# Maximum delegation depth (1 = cannot sub-delegate; 2 = one level of sub-agents)
-max_delegation_depth: 1
-
-# How long the delegation credential is valid (hours). 720 = 30 days.
-delegation_expires_hours: 720
-
-# Human owner recorded in the Fabric delegation chain
-owner: you@example.com
-
-# Optional free-form tags (stored in agent.json for audit — not enforced at runtime)
-tags:
-  - team: engineering
-  - environment: production
-```
-
-**One file per agent.** You can define multiple agents before running `make provision` — the provisioner picks up all `agents/*.yaml` files (excluding `_template.yaml`).
-
-**Scope names are not a fixed catalogue.** `policy/gateway.rego` predefines no
-allowlist — pick any scope string (without a `:`) that names what your agent
-is allowed to do. At request time, the policy checks `input.requested_action`
-against both `input.scope` (from the Keycloak token, sourced from your
-manifest) and `input.ledger_scope` (from the Fabric delegation record); both
-must grant the action. `make provision` auto-creates the matching Keycloak
-client scope and writes the ledger delegation for every scope your manifest
-lists — there is nothing to pre-register by hand.
-
-`policy/gateway.rego`'s optional `_param_limits` parameter-level check ships
-with two worked entries — `k8s.get_pod_logs.tailLines` (1–2000) and
-`scale_service.replicas` (1–8) — kept as examples of the shape. An action
-absent from the map has no parameter constraint, so neither affects your own
-actions; the file is a framework file, not a deployment's config. See the
-policy-authoring guide in [docs/AGENT_MANIFEST.md](AGENT_MANIFEST.md) for
-how to reason about a new scope name and, if needed, add your own
-`_param_limits` entry — and note that `policy/gateway.rego` is compiled once
-at gateway startup, so an edit to it requires restarting the gateway
-(`docker compose restart gateway`) before it takes effect.
+The Fabric binaries are added to `~/.bashrc` (Linux) or `~/.zshrc` and `~/.bash_profile` (macOS). The `make` targets add `~/fabric-tools/bin` to `PATH` themselves, so you need that only when you run a Fabric script by hand.
 
 ---
 
-## Step 4 — Start the stack
+## Step 3: Start the stack
 
 ```bash
 make up
 ```
 
-Expected time: **3–5 minutes** on first run (Docker image pulls + chaincode compilation). Subsequent runs are faster once layers are cached.
+The first run pulls images and builds the chaincode and service images, so it takes several minutes. `make up` runs two stages and stops at the first error:
 
-`make up` runs two stages:
+1. `make fabric-up`: `scripts/network-up.sh` starts the three Fabric CAs, enrolls the organization identities, generates the genesis block, starts the orderer and three peers, and creates the channel `agent-trust-channel`. `scripts/deploy-cc.sh` deploys the chaincodes `agentregistry`, `delegationchain` and `revocationmgr`. `scripts/bootstrap-provisioner.sh` enrolls the `system-provisioner` identity.
+2. `make app-up`: `scripts/gen-secrets.sh` creates any missing `.env` files and development TLS certificates. Keycloak starts and imports the realm `agent-identity`, whose only client is `gateway-introspect`. `oauth/scripts/bootstrap-keycloak.sh` checks the realm, creates the e2e fixture clients and grants roles to `gateway-introspect` (its output is discarded here). `scripts/gen-gateway-secret.sh` writes `gateway/.env`. Then `identity-service`, `gateway` and `mcp-demo` start.
 
-**Stage 1 — Fabric network** (`make fabric-up`)
-```
-scripts/network-up.sh:
-  ├── Starts 3 Fabric CA containers (SecurityOrg :7054, BusinessOrg :8054, AuditOrg :9054)
-  ├── Enrolls all org admin and peer identities
-  ├── Generates genesis block + channel artifacts via configtxgen
-  ├── Starts Raft orderer + 3 peer containers
-  └── Creates channel agent-trust-channel and joins all 3 peers
-scripts/deploy-cc.sh:
-  └── Deploys 3 chaincodes: agentregistry, delegationchain, revocationmgr
-scripts/bootstrap-provisioner.sh:
-  └── Enrolls system-provisioner identity (used by identity-service)
-```
+When it finishes it prints `Stack is up. Run 'aif agent <your-manifest>.yaml' to provision your agents.` (the `make` equivalent is step 5).
 
-**Stage 2 — Application containers** (`make app-up`)
-```
-docker compose up:
-  ├── Keycloak (port 8080) — imports realm with agent client templates
-  ├── bootstrap-keycloak.sh — adds audience mappers + grants realm-management roles
-  ├── gen-gateway-secret.sh — retrieves gateway-introspect secret from Keycloak
-  ├── identity-service (127.0.0.1:8082) — REST API for agent provisioning (HTTPS, client cert required)
-  ├── gateway (port 9090) — trust gateway, 5-check pipeline
-  └── mcp-demo (port 8181) — MCP verification sink, internal only
-```
+Check the containers:
 
-When it finishes:
-```
-[make] Application services ready.
-Stack is up. Run 'aif agent <your-manifest>.yaml' to provision your agents.
-```
-
-Verify all containers are healthy:
 ```bash
 make status
-# or: docker compose ps
 ```
+
+`make up` is not re-runnable on a running stack: `network-up.sh` deletes the CA directories under the running CAs and fails. To start over, run `make down` first. Details: [scripts/README.md](../scripts/README.md#what-make-up-runs) and [network/README.md](../network/README.md).
 
 ---
 
-## Step 5 — Provision your agents
+## Step 4: Define your agent
+
+```bash
+cp agents/_template.yaml agents/my-agent.yaml
+```
+
+The template already works with the bundled tool server. The fields that matter first:
+
+```yaml
+name: my-agent          # Keycloak client ID, ledger role and output directory name
+scope:
+  - example_tool        # the action mcp-demo serves (POST /example_tool)
+tools:
+  - example_tool        # informational; used by make validate-agents
+owner: you@example.com  # human owner recorded on the ledger
+```
+
+`scope` decides access. Each entry is an action name made of letters, digits, `_` and `.`. The gateway derives the action from the request: `POST /example_tool` is `example_tool`, `GET /records` is `read_records`, `DELETE /records` is `delete_records`. `make provision` creates the matching Keycloak client scopes and writes the scope to the ledger, so there is nothing to register by hand. `policy/gateway.rego` has no list of scope names to edit.
+
+`model`, `tags` and `tools` do not affect authorization. `max_delegation_depth` defaults to 1 and `delegation_expires_hours` to 24 when omitted; the template sets 720. Field reference and naming rules: [agents/README.md](../agents/README.md). Limits: [AUTHORING_RULES.md](AUTHORING_RULES.md).
+
+Optionally check the manifest against the tool routes and the policy (needs PyYAML):
+
+```bash
+make validate-agents
+```
+
+With the shipped empty routes file it skips the routing check. It warns that no manifest grants the two example `_param_limits` entries in `policy/gateway.rego`; warnings do not fail the check, and it ends with `validate-agents: clean` when nothing failed.
+
+---
+
+## Step 5: Provision your agent
 
 ```bash
 make provision
 ```
 
-This launches a 4-phase TUI:
+The script checks that `go` and `curl` exist, that identity-service (`https://localhost:8082/health`, with the client certificate from `identity-service/tls/`) and Keycloak (`http://localhost:9000/health/ready`) are healthy, lists the manifests in `agents/`, and asks `Proceed with provisioning? [y/N]`. Use `make provision ARGS=--yes` to skip the prompt. Files whose name starts with `_` are never provisioned, and an agent that is already active and has an `agent.env` is skipped.
 
-```
-  ══════════════════════════════════════════════════════════
-       AGENT IDENTITY FABRIC — Provisioner
-  ══════════════════════════════════════════════════════════
-
-  Phase 1/4  Pre-flight checks
-    ✓  Identity service is healthy.   (https://localhost:8082/health, client cert)
-    ✓  Keycloak is healthy.          (http://localhost:9000/health/ready)
-    ✓  jq available
-
-  Phase 2/4  Scanning agent manifests
-  ┌──────────────────────────────────────────────────────────┐
-  │  Name         Provider   Scope             Owner         │
-  ├──────────────────────────────────────────────────────────┤
-  │  my-agent     claude     example_tool      you@...       │
-  └──────────────────────────────────────────────────────────┘
-  Found 1 agent manifest(s).
-
-  Phase 3/4  Provisioning
-    ✓  my-agent  →  did:fabric:agent:a1b2c3d4-...
-
-  Phase 4/4  Results
-  ┌─────────────────────────────────────────────────────────┐
-  │  my-agent                                               │
-  │  DID: did:fabric:agent:a1b2c3d4-...                     │
-  │  Cert: agents/provisioned/my-agent/agent.crt            │
-  │  Key:  agents/provisioned/my-agent/agent.key            │
-  └─────────────────────────────────────────────────────────┘
-
-  Provisioned 1/1 agents successfully.
-```
-
-### What's in `agents/provisioned/<name>/`
+For each agent it enrolls a certificate through identity-service, records the root delegation edge on the ledger, creates the Keycloak client, and writes `agents/provisioned/<name>/`:
 
 | File | Contents |
-|------|---------|
-| `agent.crt` | X.509 certificate (used for mTLS) |
-| `agent.key` | EC private key — returned once by the API; the service *also* keeps a copy, encrypted at rest in its age-scrypt wallet |
-| `agent.env` | Credential bundle read by the SDK: `AGENT_CLIENT_ID`, `AGENT_CLIENT_SECRET`, `KEYCLOAK_TOKEN_URL`, `AGENT_DID`, `AGENT_SCOPE`, `AGENT_CERT_PATH`, `AGENT_KEY_PATH`, `GATEWAY_URL` |
-| `agent.json` | Full record — DID, scope, owner, delegation ID, expiry timestamp |
+|---|---|
+| `agent.crt` | X.509 certificate for mTLS |
+| `agent.key` | Private key (mode 0600) |
+| `agent.env` | Nine settings read by the SDKs: `AGENT_CLIENT_ID`, `AGENT_CLIENT_SECRET`, `KEYCLOAK_TOKEN_URL`, `IDENTITY_SERVICE_URL`, `AGENT_DID`, `AGENT_SCOPE`, `AGENT_CERT_PATH`, `AGENT_KEY_PATH`, `GATEWAY_URL` |
+| `agent.json` | `name`, `display_name`, `agent_id`, `did`, `provider`, `scope`, `owner`, `max_delegation_depth`, `delegation_expires_hours`, `keycloak_client_id`, `provisioned_at` |
 
-> **Security:** The private key is returned once in the API response, and the identity service *also* retains it, encrypted at rest with age-scrypt under `WALLET_PASSPHRASE` (`identity-service/wallet.go`). That wallet is dev-grade key custody, not an HSM. In production, move the caller's copy to a secrets manager (Vault, AWS Secrets Manager, 1Password Secrets Automation) — not in the repo or a temp file — and back the service's wallet with a KMS or HSM.
+identity-service also keeps a copy of the private key, encrypted with age under `WALLET_PASSPHRASE` in `identity-service/wallet/`. That is development key custody, not an HSM. Anyone holding `agent.key` and `agent.env` can act as the agent. What the provisioner does step by step: [cmd/provision-agents/README.md](../cmd/provision-agents/README.md).
 
-### Rotate credentials
+To revoke and re-issue every active agent in `agents/` (new DID, certificate and key), run:
 
 ```bash
 make provision-reprovision
 ```
 
-Revokes all existing agent credentials on the Fabric ledger, then re-issues fresh certificates and Keycloak clients. Use when credentials expire or need rotation.
+`make provision --reprovision` does not work, because `make` treats the flag as its own option.
 
 ---
 
-## Step 6 — Verify the pipeline (proof of allow and deny)
+## Step 6: Call a tool with the Python SDK
 
-`make e2e` drives the real 5-check pipeline with real mTLS certs and
-DPoP-bound tokens — including both deny paths, not just the allow path: a
-scope mismatch is refused by OPA (Check 5, 403) before the tool is reached,
-and a revoked agent is refused at the Fabric ledger check (Check 4, 401)
-before OPA is ever consulted. If no agents are provisioned it reports that
-clearly rather than failing silently.
+Passing the gateway needs mTLS, a DPoP-bound token and a fresh DPoP proof per request. Use an SDK instead of writing that yourself.
 
-The test authenticates as three fixture Keycloak clients (`e2e-allow`,
-`e2e-deny-scope`, `e2e-revoked`) and reads their secrets from the
-environment, so create them and export the secrets first — without them the
-test hard-fails rather than skipping:
+Install the Python SDK into a virtual environment:
 
 ```bash
-# 1. Create the three fixture clients (idempotent; prints each client's secret)
-set -a; . ./oauth/.env; set +a
-bash oauth/scripts/bootstrap-keycloak.sh
-
-# 2. Export the three secrets it printed
-export E2E_ALLOW_SECRET=...
-export E2E_DENY_SCOPE_SECRET=...
-export E2E_REVOKED_SECRET=...
-
-# 3. Run the test
-make e2e
+python3 -m venv sdk/python/.venv
+source sdk/python/.venv/bin/activate
+pip install -e sdk/python
 ```
 
-Expected:
-```
-=== RUN   TestE2EGatewayMatrix
-    ...
---- PASS: TestE2EGatewayMatrix (23.38s)
-PASS
-```
-
-`make e2e` uses its own fixture identities, independent of anything in
-`agents/*.yaml`. To see the same deny happen with the agent **you**
-provisioned in Step 5: your `my-agent` manifest granted only `example_tool`
-(Step 3), so ask the gateway for a different action and it refuses at OPA
-(Check 5) before the tool is ever reached — the SDK surfaces this as
-`PermissionDeniedError` (a plain HTTP client without a valid DPoP proof
-would fail earlier, at Check 2/3, which is why this uses the SDK rather than
-raw curl — see the DPoP note under Step 7):
+With the environment active, from the repository root:
 
 ```python
 from aif_client import AIFAgent, PermissionDeniedError
 
 agent = AIFAgent.from_env("agents/provisioned/my-agent/agent.env")
 
-# In scope — passes all 5 checks
+# In scope: POST /example_tool passes every stage and reaches mcp-demo
 resp = agent.call("example_tool", {"query": "hello"})
-print(resp.status_code)   # 200
+print(resp.status_code, resp.json())   # 200 and the JSON body from mcp-demo
 
-# Not in your manifest's scope — refused by OPA, the tool is never reached
+# Not in scope: refused by the OPA policy (check 5); the tool server is never reached
 try:
     agent.call("not_a_granted_scope", {"query": "hello"})
 except PermissionDeniedError as e:
-    print(e.status_code)  # 403
+    print(e.status_code)   # 403
 ```
 
-To see the Check 4 (ledger) deny path the same way, revoke the agent first
-(Step 9) and re-run the in-scope call — it now fails with
-`AuthenticationError` (401) before OPA is ever consulted, even though the
-scope is fine and the token hasn't expired.
+`call(tool, body)` always sends `POST /<tool>` with a JSON body. The SDK handles the certificate, the token (cached and refreshed), a DPoP proof per request, and one retry with a fresh token on 401. API, errors and TypeScript: [sdk/README.md](../sdk/README.md).
+
+For another language or `curl`, run the local proxy, which accepts plain HTTP on `127.0.0.1` and makes the authenticated call for you:
+
+```bash
+python3 -m aif_client.proxy --env agents/provisioned/my-agent/agent.env --port 4001
+```
+
+In a second terminal:
+
+```bash
+curl -X POST http://127.0.0.1:4001/example_tool -d '{"query":"hello"}'
+```
+
+Without `--token`, any local process can call tools as the agent while the proxy runs. Per-provider wiring (Claude, OpenAI, Gemini): [PROVIDER_SETUP.md](PROVIDER_SETUP.md).
 
 ---
 
-## Step 7 — Use your agent credentials (the SDK)
+## Step 7: Run the end-to-end test
 
-Passing the gateway's 5 checks requires mTLS + a DPoP-bound OAuth token + a fresh
-DPoP proof per request. **Don't hand-roll it** — use the Python SDK.
+`make e2e` runs `TestE2EGatewayMatrix` against the live gateway with its own fixture identities, independent of `agents/`:
 
-```bash
-pip install -e sdk/python
-```
+| Keycloak client | Scope | Call | Expected |
+|---|---|---|---|
+| `e2e-allow` | `example_tool` | `POST /example_tool` | 200 |
+| `e2e-deny-scope` | `other_scope` | `POST /example_tool` | 403 (check 5, OPA) |
+| `e2e-revoked` | `example_tool`, revoked first | `POST /example_tool` | 401 (check 4, ledger) |
 
-```python
-from aif_client import AIFAgent
-
-agent = AIFAgent.from_env("agents/provisioned/my-agent/agent.env")
-resp = agent.call("example_tool", {"query": "architecture overview"})
-print(resp.status_code, resp.json())
-```
-
-The SDK loads the whole `agent.env` bundle and handles mTLS, the token (cached +
-auto-refreshed), per-request DPoP proofs, and retry-on-401. Your code never
-touches tokens, DPoP, or TLS config.
-
-**Any other language** (Node, Go, curl, a Claude Code MCP server) — run the
-sidecar and speak plain HTTP to `127.0.0.1`:
+The test reads the three client secrets from the environment and fails if one is missing. `make up` already created the clients but discarded the output that shows their secrets, so run the bootstrap script again and export what it prints:
 
 ```bash
-python -m aif_client.proxy --env agents/provisioned/my-agent/agent.env --port 4001
-curl -X POST http://127.0.0.1:4001/example_tool -d '{"query":"authentication"}'
+set -a; . ./oauth/.env; set +a
+bash oauth/scripts/bootstrap-keycloak.sh
 ```
 
-Full reference: [sdk/python/README.md](../sdk/python/README.md). Per-provider
-wiring (Claude / OpenAI / Gemini / custom): [docs/PROVIDER_SETUP.md](PROVIDER_SETUP.md).
+The script prints an `export` line for each fixture client. Run those three lines in the same shell:
 
-The gateway endpoint is `https://localhost:9090` (or your production hostname). It requires mTLS — plain HTTP connections are refused.
+```bash
+export E2E_ALLOW_SECRET=<value>
+export E2E_DENY_SCOPE_SECRET=<value>
+export E2E_REVOKED_SECRET=<value>
+```
+
+Then run the test:
+
+```bash
+make e2e
+```
+
+A pass ends with `--- PASS: TestE2EGatewayMatrix` and `PASS`. Each run enrolls three new identities on the ledger and revokes one. The bootstrap script refuses to run when `CI`, `GITHUB_ACTIONS`, `GITLAB_CI` or `JENKINS_URL` is set. More options: [scripts/README.md](../scripts/README.md#e2e_gateway_testgo). Every other test command: [tests/README.md](../tests/README.md).
 
 ---
 
-## Step 8 — Monitoring (optional)
+## Step 8: Monitoring (optional)
 
-Prometheus + Grafana, off by default — nothing above starts them.
+Prometheus and Grafana are not started by `make up`.
 
 ```bash
-make monitoring-up      # Grafana → http://localhost:3000   Prometheus → http://localhost:9099
+make monitoring-up
 ```
 
-Grafana opens with no login and one pre-loaded dashboard, **Agent Identity Fabric — Overview**: gateway pipeline throughput/latency/deny-reasons, Keycloak request rate, and Fabric peer/orderer health — all three scraped with zero extra config (Fabric and Keycloak already expose their own metrics; only the gateway needed instrumenting). identity-service is instrumented too, but its `/metrics` sits behind the same control-plane mTLS listener as the rest of its API, so Prometheus does not scrape it and its panels stay empty.
+Grafana is on `http://localhost:3000` (anonymous viewer, no login) and Prometheus on `http://localhost:9099`, both bound to `127.0.0.1`. Prometheus scrapes the gateway, Keycloak, and the Fabric orderer and peers. identity-service is not scraped, so its dashboard panels stay empty.
 
-Generate some real traffic so the graphs aren't empty:
+To generate traffic, with the SDK environment from step 6 active and at least one agent provisioned:
 
 ```bash
-make provision
-pip install -e sdk/python
 python3 scripts/load-test-monitoring.py
 ```
 
-This fires real requests (real mTLS + DPoP + tokens, via the SDK) at your provisioned agents — in-scope calls that should succeed, out-of-scope calls that should be denied, and a revoked-agent case — plus a batch of throwaway agents against identity-service so the enrollment-latency histogram has a real sample.
+For each provisioned agent it sends `POST /example_tool` calls and calls to an action no agent holds, then creates 25 throwaway identities through identity-service and revokes every second one (each run adds them to the ledger for good). Calls as a revoked agent are added only when you set `AIF_LOAD_TEST_REVOKED_AGENT=<provisioned directory name>`.
 
 ```bash
-make monitoring-down    # stop Prometheus + Grafana; rest of the stack keeps running
+make monitoring-down
 ```
 
-Full detail (example PromQL queries, what `make down` does if monitoring is still up): see [README.md § Monitoring](../README.md#monitoring-optional).
+Details: [monitoring/README.md](../monitoring/README.md).
 
 ---
 
-## Step 9 — Revoke an agent
+## Step 9: Revoke an agent
 
 ```bash
 AGENT_ID=$(jq -r '.agent_id' agents/provisioned/my-agent/agent.json)
 make revoke-agent ID="$AGENT_ID"
 ```
 
-Expected output:
-```
-=== REVOCATION PROPAGATION DRILL ===
-Agent ID     : a1b2c3d4-...
-Ledger confirmation time : 1.23s
-Polling gateway until agent is rejected...
-Worst-case propagation   : 26.23s
-[PASS] Under 30s target.
+`make revoke-agent` runs `scripts/measure-revocation.sh`, which:
+
+1. sends `POST /agents/<id>/revoke` to identity-service,
+2. polls identity-service (`GET /agents/<id>`, once a second, up to 30 seconds) until the ledger reports the agent as `revoked`,
+3. prints that ledger confirmation time, adds `GATEWAY_CACHE_TTL_S` (default 25 seconds), and prints the sum as the worst-case propagation, with `[PASS]` when it is under 30 seconds.
+
+It never calls the gateway. The cache figure is a number you supply, not a measurement, and it is only right when it equals the gateway's `HLF_CACHE_TTL` (compose default `25s`, overridable in the root `.env`). The results block looks like this:
+
+```text
+=== RESULTS ===
+Ledger confirmation time : <seconds>s (<ms>ms)
+Gateway cache TTL        : 25s (GATEWAY_CACHE_TTL_S; must match HLF_CACHE_TTL)
+Worst-case propagation   : <seconds>s
 ```
 
-After revocation, any request from that agent returns 401 at Check 4, even with a valid Keycloak token.
+The gateway caches ledger answers for `HLF_CACHE_TTL`. After the ledger commit, a request from the revoked agent can still pass until its cached entry expires; after that it is refused at check 4 with 401, even with a valid token. The revocation record is permanent: running the drill again on the same agent fails at the revoke request. The Keycloak client stays in place.
 
 ---
 
-## Step 10 — Tear down
+## Step 10: Tear down
 
-```bash
-make down        # stop containers and remove volumes
-make reset       # full teardown + bring back up from clean state
-make clean       # nuclear reset — removes ALL generated artifacts (prompts before deleting .env secrets)
-make clean-hard  # same but non-interactive (CI-safe, skips all prompts)
-```
+| Command | What it does |
+|---|---|
+| `make down` | Stops and removes the application containers and the Fabric network, with their volumes. When you keep monitoring running, it removes only the four application containers and keeps the application volumes. Host files such as `identity-service/keystore/`, `identity-service/wallet/`, `agents/provisioned/`, the `.env` files and the TLS directories stay |
+| `make reset` | `make down`, then `make up` |
+| `make clean` | Removes generated artifacts and asks before deleting the `.env` files. Keeps `identity-service/tls/` and `mcp-demo/tls/` |
+| `make clean-hard` | Same as `make clean` without prompts, including the `.env` files |
 
-If Prometheus/Grafana are running, `make down` asks first (interactive shell) or warns and leaves them up (non-interactive) — either way it prints `make monitoring-down` as the command to stop them. `make down` itself never touches monitoring unless you say yes.
+If Prometheus or Grafana are running, `make down` asks whether to stop them (in a terminal) or leaves them running (without one). When it leaves them running, it prints `make monitoring-down` as the command to stop them later.
 
-Full clean + fresh start:
+> [!WARNING]
+> `make down` and `make reset` remove every Docker image on the host whose name starts with `dev-peer`, including chaincode images of other Fabric projects. `make clean` removes Docker volumes by name pattern, which can match other projects. Read [scripts/README.md](../scripts/README.md#teardown) before you run them on a shared host.
+
+Full clean start:
+
 ```bash
 make clean-hard && make setup && make up && make provision
 ```
+
+After a clean start, `agents/provisioned/` is gone, so provision again before step 6.
 
 ---
 
 ## Ports reference
 
-| Port | Service |
-|------|---------|
-| 7050 | Fabric orderer (gRPC) |
-| 7051 | SecurityOrg peer0 (gRPC) |
-| 7054 | SecurityOrg Fabric CA |
-| 8054 | BusinessOrg Fabric CA |
-| 9054 | AuditOrg Fabric CA |
-| 8080 | Keycloak Admin UI → http://localhost:8080/admin |
-| 9000 | Keycloak management port — `health/ready` and `/metrics` (Keycloak 26 does not serve health on 8080) |
-| 8082 | Identity service REST API — published on `127.0.0.1` only, HTTPS with a required client certificate (`https://127.0.0.1:8082`) |
-| 9090 | Trust gateway (mTLS only — requires a client cert) |
-| 9091 | Trust gateway metrics (`/metrics`, plain HTTP — separate from 9090 since Prometheus has no client cert; published on `127.0.0.1` only, since it is unauthenticated) |
-| 8181 | MCP verification sink (internal only — not published on the host; reached only via the gateway) |
-| 9099 | Prometheus (optional — `make monitoring-up`; 9090 was already taken by the gateway) |
-| 3000 | Grafana (optional — `make monitoring-up`, no login) |
+Ports published by the shipped compose files. Ports on all interfaces are reachable from other machines unless a firewall blocks them.
+
+| Port | Bind | Service |
+|---|---|---|
+| 9090 | all interfaces | gateway, mTLS required |
+| 9091 | 127.0.0.1 | gateway metrics (`/metrics`, plain HTTP, no authentication) |
+| 8082 | 127.0.0.1 | identity-service, HTTPS with a required client certificate |
+| 8080 | all interfaces | Keycloak (admin console at `/admin`) |
+| 9000 | all interfaces | Keycloak management (`/health/ready`, `/metrics`) |
+| 7050, 9443 | all interfaces | Fabric orderer, orderer operations |
+| 7051, 9444 | all interfaces | SecurityOrg peer0, operations |
+| 9051, 9445 | all interfaces | BusinessOrg peer0, operations |
+| 11051, 9446 | all interfaces | AuditOrg peer0, operations |
+| 7054, 17054 | all interfaces | SecurityOrg CA, operations |
+| 8054, 18054 | all interfaces | BusinessOrg CA, operations |
+| 9054, 19054 | all interfaces | AuditOrg CA, operations |
+| 9099 | 127.0.0.1 | Prometheus (after `make monitoring-up`) |
+| 3000 | 127.0.0.1 | Grafana (after `make monitoring-up`) |
+
+`mcp-demo` listens on 8181 inside the Docker network only; it is not published on the host.
 
 ---
 
 ## Troubleshooting
 
-**`make setup` says Fabric tools installed but `peer: command not found` in a new terminal**
+<details><summary>make setup stops and marks Docker Engine as installed but the daemon not running</summary>
 
-The install added `~/fabric-tools/bin` to `~/.zshrc` (macOS/zsh) or `~/.bashrc` (Linux), but the current shell hasn't sourced it. Fix:
+Cause: your user cannot talk to the Docker daemon (not in the `docker` group), or the daemon is not started.
 
-```bash
-source ~/.zshrc    # macOS/zsh
-# or
-source ~/.bashrc   # Linux/bash
-which peer         # should print ~/fabric-tools/bin/peer
-```
+Fix: run `sudo usermod -aG docker $USER`, start a new login session, check `docker version --format '{{.Server.Version}}'`, then run `make setup` again. If the daemon is stopped, run `sudo systemctl start docker`. Do not run `make setup` with `sudo`: the `.env` files would be owned by root.
 
----
+</details>
 
-**`make fabric-up` fails: `CORE_VM_DOCKER_HOSTCONFIG_NETWORKMODE` or chaincode container unreachable**
+<details><summary>make provision or make e2e says go is not on PATH</summary>
 
-```bash
-docker network ls | grep fabric_test
-# If missing:
-make down && make fabric-up
-```
+Cause: Go was installed during `make setup`, but your shell started before `/etc/profile.d/golang.sh` existed.
 
----
+Fix: `source /etc/profile.d/golang.sh` or open a new login shell, then check `go version`.
 
-**`make provision` fails: `connection refused` on identity-service or Keycloak**
+</details>
 
-The stack must be up first. Check:
+<details><summary>make up fails at "Keycloak never became healthy or realm import failed"</summary>
+
+Cause: `bootstrap-keycloak.sh` failed and its output was discarded. It refuses to run when a CI variable (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`) is set; other causes are a slow start or an admin password that differs from the one stored in the `keycloak_data` volume.
+
+Fix: run `set -a; . ./oauth/.env; set +a; bash oauth/scripts/bootstrap-keycloak.sh` to see the message, and `docker compose logs keycloak`. See [oauth/README.md](../oauth/README.md).
+
+</details>
+
+<details><summary>make up on a running stack times out waiting for a CA certificate, or fails in chaincode deployment</summary>
+
+Cause: `make up` and `make fabric-up` are not re-runnable on a live network.
+
+Fix: `make down`, then `make up`. This discards the ledger, so provision your agents again.
+
+</details>
+
+<details><summary>make provision fails: identity-service or Keycloak is not healthy</summary>
+
+Cause: the stack is not up, or Keycloak is still starting.
+
+Fix: check the services, then run `make provision` again:
 
 ```bash
 make status
@@ -566,101 +432,96 @@ curl --cacert identity-service/tls/client-ca.crt \
   --cert identity-service/tls/client.crt --key identity-service/tls/client.key \
   https://localhost:8082/health
 curl http://localhost:9000/health/ready
-```
-
-Keycloak takes up to 90s to finish realm import on first boot. Check logs:
-
-```bash
 docker compose logs keycloak | tail -20
 ```
 
----
+If provisioning reaches identity-service and fails with a 500, the reason is in `docker compose logs identity-service`; see [identity-service/README.md](../identity-service/README.md).
 
-**A request is denied at Check 5 (OPA) with a scope mismatch**
+</details>
 
-There is no scope allowlist to edit — `policy/gateway.rego` checks
-`input.requested_action` against `input.scope` and `input.ledger_scope`
-directly (see the policy-authoring guide in
-[docs/AGENT_MANIFEST.md](AGENT_MANIFEST.md)). Confirm the action name is
-listed in your manifest's `scope:`, re-run `make provision` so Keycloak and
-the ledger pick up the change, and if you edited `policy/gateway.rego`
-directly, restart the gateway — it compiles the policy once at startup and
-does not reload it.
+<details><summary>make validate-agents fails with ModuleNotFoundError: No module named 'yaml'</summary>
 
----
+Cause: PyYAML is not installed for the `python3` on `PATH`.
 
-**`oauth/.env` still contains `<replace-with-strong-password>`**
+Fix: install it, for example with `pip install pyyaml` inside the virtual environment from step 6, and run the target with that environment active.
 
-Run `make setup` — it generates proper random secrets. On a re-run, answer `y` at the "Regenerate oauth/.env?" prompt.
+</details>
 
----
+<details><summary>Every request returns 401</summary>
 
-**Gateway returns 401 on every request**
+Cause: one of checks 1 to 4 failed; the response body does not say which. Read the log event with `docker compose logs gateway`: `check1_mtls_fail`, `check2_dpop_fail`, `check3_jwt_fail` or `check4_fabric_fail`.
 
-Check `KEYCLOAK_GATEWAY_SECRET` in `gateway/.env` matches the `gateway-introspect` client secret in Keycloak:
+Fix: for `check3_jwt_fail` on every request, the gateway's `KEYCLOAK_GATEWAY_SECRET` no longer matches Keycloak; run `set -a; . ./oauth/.env; set +a; bash scripts/gen-gateway-secret.sh` and `docker compose up -d gateway`. For `check4_fabric_fail`, check that the agent is active and not expired, and that the SecurityOrg peer (`peer0.securityorg.example.com`) is up; the gateway reads the ledger only through that peer. More causes: [gateway/README.md](../gateway/README.md#outcomes).
 
-```bash
-cat gateway/.env | grep SECRET
-# Compare with: Keycloak Admin UI → Clients → gateway-introspect → Credentials
-```
+</details>
 
-Also verify Fabric peers are healthy — if any peer is down, Check 4 fails closed by design:
+<details><summary>400 Bad Request</summary>
 
-```bash
-make status
-docker compose ps
-```
+Cause: the URL has a query string, or the body is not a single JSON object (or is over 1 MiB). The gateway refuses every query string, even on GET (log event `check5_params_fail`).
 
----
+Fix: send parameters in a JSON object body and no query string. `agent.call(tool, {...})` does this.
 
-**`make provision` fails: identity-service returns 503**
+</details>
 
-Keycloak takes up to 90s to complete realm import. Wait for it to be healthy, then check identity-service:
+<details><summary>403 and the gateway log shows check4_binding_fail</summary>
 
-```bash
-docker compose ps keycloak     # wait for "healthy"
-curl --cacert identity-service/tls/client-ca.crt \
-  --cert identity-service/tls/client.crt --key identity-service/tls/client.key \
-  https://localhost:8082/health
-```
+Cause: the token's `client_id` is not the ledger role of the certificate's agent, for example `agent.env` from one agent combined with the certificate of another, or a certificate issued under a different manifest name.
 
-If identity-service returns 500:
-```bash
-bash scripts/bootstrap-provisioner.sh
-docker compose restart identity-service
-```
+Fix: use the `agent.crt`, `agent.key` and `agent.env` from the same `agents/provisioned/<name>/` directory. If the manifest `name` changed, provision it as a new agent.
 
----
+</details>
 
-**`make revoke-agent` times out**
+<details><summary>403 and the gateway log shows check5_action_invalid</summary>
 
-Resource contention on your Docker host:
+Cause: the path is not a valid action name. It must be one segment of letters, digits, `_` and `.`, so paths with `-`, a second `/`, or `/` alone are refused.
 
-```bash
-docker stats
-docker compose logs gateway | tail -20
-```
+Fix: rename the tool route, for example `/get_logs` instead of `/get-logs`, and use the derived action name in the manifest `scope`.
 
-If ledger confirmation exceeds 5 seconds on your hardware, the 30-second worst-case claim may not hold. This is a known limitation of single-node Raft on constrained hardware.
+</details>
 
----
+<details><summary>403 and the gateway log shows check5_opa_deny</summary>
 
-**Docker disk space after multiple `make reset` runs**
+Cause: the action is not in the token scope or the ledger scope, a bounded parameter is missing or out of range, or the request carries `X-Delegated-By` (refused by the shipped empty `_delegate_allowlist`).
 
-```bash
-docker system prune      # remove stopped containers and dangling images
-docker system prune -a   # remove ALL unused images (more aggressive)
-```
+Fix: add the derived action name to the manifest `scope:` and run `make provision-reprovision` (a plain `make provision` skips active agents). If you edited `policy/gateway.rego`, run `docker compose restart gateway`; the policy is read only at startup. See [policy/README.md](../policy/README.md).
 
----
+</details>
 
-**macOS Docker Desktop: `resource deadlock avoided` in container logs**
+<details><summary>502 and the gateway log shows check6_routing_deny</summary>
 
-This is a known Docker Desktop VirtioFS bug. Bind-mounted files can return `EDEADLK` or block on `read()` for several minutes when first accessed.
+Cause: per-tool routing is active (`TOOL_ROUTES_PATH` is set and `cmd/provision-agents/tool-endpoints.yaml` has entries) and the action has no route.
 
-The gateway and identity-service include retry logic (60 retries × a constant 5s ≈ 5-minute window). If retrying, wait — it should eventually succeed.
+Fix: add a route for every action your agents are granted, then `docker compose restart gateway`. A 502 with an empty body and `http: proxy error` in the log is different: the gateway allowed the call but could not reach the tool server. See [gateway/README.md](../gateway/README.md#forwarding).
 
-If permanently stuck (retry window exhausted), refresh the inode to clear the VirtioFS lock:
+</details>
+
+<details><summary>503 and the gateway log shows allow_denied_unsigned_record</summary>
+
+Cause: the gateway could not sign the allow decision record, so it refused the request.
+
+Fix: check `docker compose logs gateway` and restart the gateway with `docker compose restart gateway`. See [gateway/README.md](../gateway/README.md#decision-records).
+
+</details>
+
+<details><summary>make revoke-agent fails or reports [WARN]</summary>
+
+Cause: `bc`, `jq` or GNU `date` is missing; the agent is already revoked; or the ledger did not confirm within 30 seconds. A `[WARN]` means ledger time plus `GATEWAY_CACHE_TTL_S` is 30 seconds or more.
+
+Fix: install the missing tool, provision a fresh agent for a new drill, or check `docker stats` and `docker compose logs identity-service` for a slow host. See [scripts/README.md](../scripts/README.md#measure-revocationsh).
+
+</details>
+
+<details><summary>Docker disk space after several make reset runs</summary>
+
+Fix: `docker system prune` removes stopped containers and dangling images; `docker system prune -a` also removes all unused images.
+
+</details>
+
+<details><summary>macOS Docker Desktop: "resource deadlock avoided" in container logs</summary>
+
+Cause: Docker Desktop's VirtioFS can return `EDEADLK` for bind-mounted files for several minutes.
+
+Fix: wait. The gateway and identity-service retry reading their key and certificate files 60 times, 5 seconds apart. If the retries run out, replace the file with a new inode and restart:
 
 ```bash
 cp gateway/tls/server.crt /tmp/vfs_tmp && mv /tmp/vfs_tmp gateway/tls/server.crt
@@ -668,45 +529,34 @@ cp gateway/tls/server.key /tmp/vfs_tmp && mv /tmp/vfs_tmp gateway/tls/server.key
 docker compose restart gateway
 ```
 
-**Root cause:** VirtioFS holds a per-inode kernel lock. Moving a file to `/tmp` and back creates a new inode with no lock. This works even though the path is the same.
+</details>
 
 ---
 
 ## Key design decisions
 
-**Why Hyperledger Fabric?**
-The ledger is append-only and cryptographically signed by multiple organizations. A revocation cannot be undone or backdated — making it a trustworthy source of truth for agent status, unlike a database any admin can edit.
+**Why Hyperledger Fabric?** Ledger writes are endorsed by the organizations' peers and ordered into an append-only log, and the chaincode accepts writes only from a SecurityOrg identity carrying the attribute `role=system-provisioner`. Revocation records in `revocationmgr` have no reversal function, and check 4 reads them. The registry status in `agentregistry` is a separate record; see [chaincode/README.md](../chaincode/README.md) and [THREAT_MODEL.md](THREAT_MODEL.md).
 
-**Why DPoP?**
-A plain Bearer token can be stolen and replayed. DPoP binds the token to a specific cryptographic key — the agent must prove it holds the private key on every request (by signing method + URL + timestamp). A stolen DPoP token is useless without the matching key.
+**Why DPoP?** A plain bearer token can be stolen and replayed. DPoP ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)) binds the token to a key: the agent signs a proof over the method, URL and time on every request, and the gateway checks that the token's key thumbprint matches the proof.
 
-**Why OPA?**
-Policy enforcement in application code mixes into business logic and is hard to audit. OPA keeps policy in a separate, readable Rego file (`policy/gateway.rego`) that can be versioned, reviewed, and tested independently.
+**Why OPA?** The policy lives in one Rego file, `policy/gateway.rego`, which can be reviewed, versioned and tested apart from the gateway code.
 
-**Why fail-closed?**
-Any check could fail for legitimate technical reasons (Keycloak down, Fabric peer slow, OPA unreachable). A fail-open design lets requests through during outages — the opposite of security. AIF treats unavailability as a deny.
+**Why fail-closed?** Any stage can fail for technical reasons (Keycloak down, the Fabric peer unreachable on a cache miss, a policy evaluation error). The gateway treats every such failure as a deny.
 
+### Gateway to MCP mutual TLS
 
-### Gateway → MCP mutual TLS
+`make up` enables mutual TLS between the gateway and `mcp-demo` without extra configuration: the gateway presents the `system-provisioner` certificate, and `mcp-demo` accepts only that Common Name. This stops anything that can reach the tool server's port from bypassing the gateway. A tool server of your own must implement the same check; see [MTLS_SETUP.md](MTLS_SETUP.md).
 
-`make up` enables mutual TLS between the gateway and the tool server automatically —
-the certificate is generated for you and no configuration is required. It is what
-stops anything that can reach the tool server's port from bypassing all five checks.
-
-Confirm it is on:
+Confirm it:
 
 ```bash
 ./tests/verify-mtls.sh          # 3 passed, 1 skipped by default
 ```
 
-Two bypass attempts are refused and the gateway's own path still works. The
-third case — a real Fabric-CA-issued agent cert refused by the CN pin — is
-skipped unless `agents/provisioned/test-agent-allow/agent.crt` exists. To get
-the full 4/4, provision that fixture first:
+Two bypass attempts are refused and the gateway's own path works. The third case, a real Fabric-CA-issued agent certificate refused by the Common Name pin, is skipped unless `agents/provisioned/test-agent-allow/` exists. To run all four, provision that fixture first:
 
 ```bash
 cp tests/agents/allow-agent.yaml agents/ && make provision
 ```
 
-Full configuration reference, including how to point the gateway at your own MCP
-server: [`MTLS_SETUP.md`](MTLS_SETUP.md).
+See [tests/README.md](../tests/README.md).

@@ -7,12 +7,12 @@ shell-sourceable ``KEY=value`` lines. The required fields are::
     AGENT_CLIENT_SECRET   client secret (client_credentials grant)
     KEYCLOAK_TOKEN_URL    DPoP-bound token endpoint
     AGENT_DID             did:fabric:agent:<uuid>
-    AGENT_SCOPE           space-separated granted scopes
     AGENT_CERT_PATH       PEM X.509 client cert (mTLS)
     AGENT_KEY_PATH        PEM PKCS#8 EC private key (mTLS)
 
-Two fields are optional and default sensibly so that older bundles keep
-working; newer provisioner output writes them explicitly::
+These fields are optional; the provisioner writes them explicitly::
+
+    AGENT_SCOPE           space-separated scopes requested at the token endpoint
 
     GATEWAY_URL           default https://localhost:9090
     GATEWAY_CA_PATH       PEM cert to trust for the gateway's TLS *server*

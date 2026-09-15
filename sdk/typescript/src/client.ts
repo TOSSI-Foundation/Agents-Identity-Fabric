@@ -3,8 +3,8 @@
  *
  *   import { AIFAgent } from "aif-client";
  *
- *   const agent = AIFAgent.fromEnv("agents/provisioned/web-searcher/agent.env");
- *   const result = await agent.post("/search_web", { query: "fabric ca" });
+ *   const agent = AIFAgent.fromEnv("agents/provisioned/my-agent/agent.env");
+ *   const result = await agent.post("/example_tool", { note: "hello" });
  *
  * Everything underneath -- mTLS, the DPoP-bound token, a fresh DPoP proof per
  * request, retry-on-401 -- is handled here so the caller never sees it. The
@@ -89,7 +89,7 @@ export class AIFAgent {
     return this.request("POST", path, { ...opts, body });
   }
 
-  /** Invoke a tool by name. call("search_web", {...}) == POST /search_web. */
+  /** Invoke a tool by name. call("example_tool", {...}) == POST /example_tool. */
   call(tool: string, body?: unknown, opts: Omit<RequestOpts, "body"> = {}): Promise<AIFResponse> {
     const path = tool.startsWith("/") ? tool : `/${tool}`;
     return this.request("POST", path, { ...opts, body });

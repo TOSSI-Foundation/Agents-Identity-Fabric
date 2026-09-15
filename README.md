@@ -2,222 +2,175 @@
 
 **Cryptographic identity and authorization for AI agents.**
 
-Every AI agent request passes through a 5-check pipeline before reaching any tool — mTLS certificate verification, DPoP proof-of-possession, Keycloak JWT introspection, Hyperledger Fabric ledger lookup, and OPA policy evaluation. All five must pass, in order. Any failure stops the request immediately and returns a deny. The MCP server that executes tools carries no scope/authorization logic of its own — it trusts the gateway's verified identity headers completely; enforcement lives entirely in the gateway. (As of the gateway→MCP mutual-TLS hardening, the tool server also refuses any connection that doesn't present the gateway's own certificate — see [`docs/MTLS_SETUP.md`](docs/MTLS_SETUP.md) — but that's transport-level bypass protection, not a second copy of the authorization logic.)
+AIF puts a gateway in front of the tools your AI agents call. Every request must prove who the agent is and what it may do before the tool server sees it: a client certificate, a DPoP proof bound to the access token, a live token check with Keycloak, the agent's status and delegation chain on a Hyperledger Fabric ledger, and an OPA policy decision. Any failure refuses the request, and every decision is written as a signed record.
 
----
+This repository is a working development stack. Read [Before production](#before-production) before running it anywhere shared.
 
-## Architecture
+## How it fits together
 
-```
-  AGENT                       TRUST GATEWAY (5 checks, fail-closed)
-  ┌─────────┐  mTLS cert   ┌──────┐  ┌──────┐  ┌──────┐  ┌──────┐  ┌──────┐
-  │Your     │─────────────▶│Check │─▶│Check │─▶│Check │─▶│Check │─▶│Check │
-  │Agent    │  DPoP proof  │  1   │  │  2   │  │  3   │  │  4   │  │  5   │
-  │(agent.  │  Bearer tok  │ mTLS │  │ DPoP │  │ JWT  │  │ HLF  │  │ OPA  │
-  │ yaml)   │              └──────┘  └──────┘  └──────┘  └──────┘  └──────┘
-  └─────────┘               401▲      401▲      401▲      401▲      403▲
-                                │          │         │         │         │
-                            DENY on any failure — downstream never reached
-                                                       │
-                                              All 5 pass │
-                                                         ▼
-  SUPPORTING SERVICES                         MCP VERIFICATION SINK
-  ┌────────────────────┐                      ┌──────────────────────────┐
-  │ Keycloak (OAuth AS)│ ◀── Check 3 ────────▶│ Echoes headers back as   │
-  │ DPoP-bound JWTs    │                      │  X-Human-Sub             │
-  └────────────────────┘                      │  X-Agent-DID             │
-  ┌────────────────────┐                      │  X-Agent-Scope           │
-  │ OPA Policy Engine  │ ◀── Check 5 ────────▶│  X-Delegation-Depth      │
-  │ Rego: scope+depth  │                      │  X-HLF-Verified          │
-  └────────────────────┘                      │ proof — no function      │
-  ┌────────────────────┐                      └──────────────────────────┘
-  │ Hyperledger Fabric │ ◀── Checks 4+3 ──┐
-  │ AgentRegistry      │                  │
-  │ DelegationChain    │   Identity Service (REST API)
-  │ RevocationMgr      │   POST /agents   → provisions X.509 cert + HLF record
-  └────────────────────┘   POST /delegations → writes delegation chain
-                           (wraps Fabric CA + chaincode submissions)
+```mermaid
+flowchart LR
+    subgraph agentside["Agent side"]
+        AG["Agent code<br/>with the AIF SDK"]
+    end
+    subgraph aif["AIF"]
+        GW["gateway<br/>5 checks + gates"]
+        KC["Keycloak<br/>realm agent-identity"]
+        LED["Fabric ledger<br/>3 organizations"]
+        IDS["identity-service<br/>control plane"]
+        CLI["aif CLI /<br/>provision-agents"]
+    end
+    TS["Tool server<br/>(mcp-demo or yours)"]
+
+    AG -- "token request with DPoP proof" --> KC
+    AG -- "mTLS + DPoP + token" --> GW
+    GW -- "check 3: introspection" --> KC
+    GW -- "check 4: status and chain" --> LED
+    GW -- "mTLS, verified identity headers" --> TS
+    CLI -- "enroll, delegate, revoke" --> IDS
+    IDS -- "certificates and ledger writes" --> LED
+    CLI -- "agent clients and scopes" --> KC
 ```
 
----
+Provisioning is not on the request path: the `aif` CLI (or `make provision`) creates each agent's certificate, ledger record, delegation and Keycloak client once, and writes a credential bundle the SDK reads.
 
-## Install and run
+The gateway runs these stages in order and stops at the first failure:
+
+| Stage | Refused with |
+|---|---|
+| 1. Client certificate (mTLS) | 401 |
+| 2. DPoP proof, bound to the token by `ath` | 401 |
+| 3. Token introspection with Keycloak | 401 |
+| 4. Ledger: agent active, not revoked, valid delegation chain | 401 |
+| Token belongs to the same agent as the certificate | 403 |
+| Path is a single action name | 403 |
+| Body is a JSON object, no query string | 400 |
+| 5. OPA policy: scope, parameter bounds, depth, expiry | 403 |
+| Route exists (only when per-tool routing is on) | 502 |
+| Decision record signed | 503 |
+
+[`gateway/README.md`](gateway/README.md) explains each stage, the headers the tool server receives, and every setting.
+
+## Quick start
+
+This path brings the stack up on one Linux machine and makes one authorized call.
+
+### 1. Prerequisites
+
+- Linux, or macOS with bash 4 or newer and GNU coreutils (the scripts use `declare -A` and GNU `date`).
+- Docker with the Compose plugin, and your user in the `docker` group. `make setup` installs Docker if it is missing but does not add you to the group:
+
+  ```bash
+  sudo usermod -aG docker "$USER"   # then log out and back in
+  ```
+
+- `git`, `make`, `sudo`.
+- Python 3.10 or newer with `venv`, for the SDK.
+
+`make setup` checks and installs the rest (Go, `jq`, `curl`, OPA, and the Fabric `fabric-ca-client` and `configtxgen` binaries), then asks about secrets. `make check-prereqs` only checks. Open a new shell afterwards so the newly installed Go is on your `PATH`.
 
 ```bash
-make aif-build   # one-time: builds cmd/aif and symlinks it onto PATH (uses sudo)
-aif setup        # one-time: installs Fabric tooling, generates secrets
-aif up           # brings up Fabric, Keycloak, identity-service, the gateway
+git clone <repository-url> AIF && cd AIF
+make setup
 ```
 
-Point it at your own tools — one line in a root `.env`, which you create
-(it's gitignored, and every value has a working default without it):
+### 2. Start the stack
 
 ```bash
-echo "DOWNSTREAM_URL=http://host.docker.internal:8000" >> .env
+make up
 ```
 
-That's the whole integration for a single-backend deployment: your existing
-tool server keeps running exactly as it is, and the gateway goes in front of
-it. Tools split across several backends use `aif tool add <name> --url ...`
-instead. Full `.env` reference — every variable, and the two rules that
-cost people an afternoon — in
-[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#the-root-env-file).
+This starts the Fabric network, deploys the three chaincodes, enrolls the `system-provisioner` identity, generates development secrets and TLS certificates, and starts Keycloak, `identity-service`, the `gateway` and `mcp-demo`. It takes several minutes the first time. `make status` shows what is running.
 
-Then write and provision an agent:
+### 3. Provision an agent
+
+The template already grants `example_tool`, the one action the bundled `mcp-demo` serves.
 
 ```bash
 cp agents/_template.yaml agents/my-agent.yaml
-# edit: name, scope, owner
-aif agent agents/my-agent.yaml    # issues an X.509 cert + Keycloak client
+make provision            # answer y at the prompt, or: make provision ARGS=--yes
 ```
 
-Add `--yes` to provision without the confirmation prompt (CI, deploy
-scripts, anywhere without a TTY).
+The bundle lands in `agents/provisioned/my-agent/`: `agent.crt`, `agent.key`, `agent.env`, `agent.json`. [`agents/README.md`](agents/README.md) describes every manifest field.
 
-`aif` is one binary in front of the `make`/`docker compose` underneath it
-(`make aif-build` is what puts it on your PATH) —
-see `aif` with no arguments for the full command list, or
-[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#aif-command-reference) for what
-each one does and what it actually creates.
+### 4. Make a call
 
-**This README is the map, not the walkthrough.** For writing a tool server,
-routing tools to backends, writing policy, connecting an agent, and every
-gotcha this project has actually hit running it for real — follow
-[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) step by step. Already have your
-own agents and tool server, just not this gateway in front of them yet?
-That doc's first section is for you specifically.
-
----
-
-## SDKs
-
-Two native SDKs, same wire format, same gateway — pick whichever matches
-your agent's runtime. Neither should be hand-rolled: passing all five
-checks means presenting an mTLS client cert, holding a DPoP-bound OAuth
-token, and attaching a fresh DPoP proof to every request.
-
-**Python**
 ```bash
+python3 -m venv .venv && . .venv/bin/activate
 pip install -e sdk/python
-```
-```python
+python3 - <<'PY'
 from aif_client import AIFAgent
 
-agent = AIFAgent.from_env("agents/provisioned/my-agent/agent.env")
-resp = agent.call("search_web", {"query": "fabric ca"})   # runs the full 5-check gateway
+with AIFAgent.from_env("agents/provisioned/my-agent/agent.env") as agent:
+    resp = agent.call("example_tool", {"note": "hello"})
+    print(resp.status_code, resp.json())
+PY
 ```
-Reference: [`sdk/python/README.md`](sdk/python/README.md).
 
-**TypeScript / Node**
-```bash
-cd sdk/typescript && npm install && npm run build
-```
-```typescript
-import { AIFAgent } from "aif-client";
+A `200` with `agent_did`, `delegation_depth` and `hlf_verified` in the body means all stages passed. The SDK handled the certificate, the token, the DPoP proofs and token refresh. [`sdk/README.md`](sdk/README.md) compares the Python SDK, the TypeScript SDK, the local proxy for any language and the MCP bridge.
 
-const agent = AIFAgent.fromEnv("agents/provisioned/my-agent/agent.env");
-const resp = await agent.call("search_web", { query: "fabric ca" });
-```
-Reference: [`sdk/typescript/README.md`](sdk/typescript/README.md).
-
-**Can't embed either** (a compiled binary, curl, a quick manual test, a
-language with no SDK yet)? Run the bundled sidecar instead — plain HTTP in,
-fully authenticated request out, works from anything:
+### 5. Prove it refuses
 
 ```bash
-aif connect curl my-agent
-curl -X POST http://127.0.0.1:<port>/search_web -d '{"query":"fabric ca"}'
+make e2e
 ```
 
----
+This live test enrolls three fixture agents and expects `200`, a `403` from policy and a `401` for a revoked agent. It needs three exported client secrets first; [`tests/README.md`](tests/README.md) shows the two commands.
 
-## How It Works (short version)
-
-**Provisioning:** A call to `POST /agents` on the identity-service triggers Fabric CA enrollment, issuing an X.509 certificate whose Subject **Common Name** is the Fabric CA enrollment ID, `agent-<uuid>`. No Subject Alternative Name is set, and the DID is deliberately not carried as a cert attribute at all (`identity-service/service.go` `buildCSR`, `identity-service/ca.go` `Register`). Check 1 reconstructs the DID from the CN by swapping the `agent-` prefix for `did:fabric:agent:` (`gateway/mtls.go`). The DID and cert hash are registered to the Fabric ledger (`AgentRegistry` chaincode). The cert and private key are returned to the caller once, and the key is *also* retained by the service, encrypted at rest with age-scrypt under `WALLET_PASSPHRASE` (`identity-service/wallet.go`). That wallet is dev-grade key custody, not an HSM.
-
-**Each request:** The agent presents its X.509 cert over mTLS (Check 1), attaches a per-request DPoP proof binding the HTTP method, the URL, and — via `ath` — the access token it accompanies (Check 2), and sends that DPoP-bound Bearer token from Keycloak (Check 3). The gateway queries the Fabric ledger for active/revoked status and the delegation chain depth (Check 4), requires the token's `client_id` to name the same agent the certificate does, and refuses any path that is not a single action name, then passes all context to OPA for scope and depth policy evaluation (Check 5). All five must pass; on any failure the request stops and the downstream MCP server is never contacted.
-
-**Revocation:** `POST /revoke` writes to `RevocationMgr` chaincode. The gateway's Fabric cache (TTL = 25 seconds) expires and the next request sees the revoked status. Worst-case propagation: ledger confirmation time + 25 seconds, targeting under 30 seconds total.
-
----
-
-## Monitoring (optional)
-
-Off by default — `aif up` never starts it. Bring it up separately, on top of an already-running stack:
+### 6. Stop
 
 ```bash
-make monitoring-up      # Grafana → http://localhost:3000   Prometheus → http://localhost:9099
+make down
 ```
 
-Grafana opens with anonymous viewer access and one pre-loaded dashboard, **Agent Identity Fabric — Overview**, covering:
+> [!CAUTION]
+> `make down` removes every `dev-peer*` chaincode image on the host, not only this project's, and `make clean` / `make clean-hard` delete volumes named `network_*`. On a machine that runs another Fabric network, read [`scripts/README.md`](scripts/README.md) first.
 
-- **Trust gateway** — pipeline throughput and latency (p50/p95/p99), denials broken down by which of the 5 checks failed, and per-check latency (mTLS/DPoP/JWT/Fabric/OPA) so a slowdown is attributable to a specific check.
-- **identity-service** — agent enrollment (cert + DID issuance) latency, broken into CA register / CA enroll / ledger write / wallet store sub-steps, plus enrolled/revoked counts. These panels ship empty: identity-service serves `/metrics` on the same control-plane listener as the rest of its API, which requires a client certificate, so the shipped `monitoring/prometheus.yml` does not scrape it — see the comment there for the two ways to wire it up.
-- **Keycloak** — request rate and average latency (native Quarkus metrics; `KC_METRICS_ENABLED=true`).
-- **Hyperledger Fabric** — orderer/peer node health and ledger height (native Fabric operations metrics — already enabled in `network/docker-compose-net.yml`, nothing extra to configure).
+## Repository map
 
-Config lives in `monitoring/` (`prometheus.yml` scrape targets, `grafana/provisioning/` for the datasource + dashboard auto-load, `grafana/dashboards/aif-overview.json` for the dashboard itself — edit and it reloads within 30s, no rebuild). No auth in front of Grafana — dev/demo only, see [Production Gaps](#production-gaps).
-
-### Run / stop / measure
-
-**Run** — bring up the full stack, then monitoring, then generate some real traffic so the graphs aren't empty:
-
-```bash
-aif up                                              # Fabric + Keycloak + gateway + identity-service
-make monitoring-up                                  # Prometheus + Grafana
-aif agent agents/my-agent.yaml                       # issues real certs/tokens
-python3 scripts/load-test-monitoring.py             # after: pip install -e sdk/python
-```
-
-`load-test-monitoring.py` uses the real `aif_client` SDK (real mTLS + DPoP + tokens, not mocked) to fire both in-scope calls (expect 200) and out-of-scope calls (expect 403) against your provisioned agents, plus calls against a revoked agent (expect 401), and separately creates + revokes a batch of throwaway agents directly against identity-service so the enrollment-latency histogram has a real sample size. Edit the constants at the top of the script (`IN_SCOPE_CALLS_PER_AGENT`, etc.) to change the volume, and the agent-name constants to match your own `agents/*.yaml`.
-
-**Measure** — open `http://localhost:3000` (Grafana, no login) and the **Agent Identity Fabric — Overview** dashboard, or query Prometheus directly:
-
-```bash
-# example: p95 pipeline latency over the last 15 minutes
-curl -sG http://localhost:9099/api/v1/query \
-  --data-urlencode 'query=histogram_quantile(0.95, sum(rate(aif_gateway_pipeline_duration_seconds_bucket[15m])) by (le))'
-
-# example: denials by which check failed
-curl -sG http://localhost:9099/api/v1/query \
-  --data-urlencode 'query=sum(rate(aif_gateway_requests_total{outcome="deny"}[15m])) by (denied_check)'
-```
-
-**Stop** — `make monitoring-down` stops Prometheus + Grafana only, leaving the rest of the stack running. `aif down` (which stops everything) checks first: if monitoring is running, an interactive shell is asked "Stop them too? [y/N]" (default keeps them running); a non-interactive shell just prints a warning and leaves them up. Either way it always prints the exact command to stop monitoring afterward.
-
----
-
-## Production Gaps
-
-This is a working proof-of-concept. Before any real deployment:
-
-- **Key custody** — replace the file wallet (`filippo.io/age` scrypt) with an HSM or KMS (AWS KMS / Thales).
-- **Keycloak** — runs in `start-dev` mode; requires production mode + TLS + external database.
-- **RFC 8693 delegation** — the `sub=human, act=agent` model is approximated via protocol mappers; full RFC 8693 requires a custom Keycloak SPI.
-- **Raft consensus** — single-node, crash-fault-tolerant only; not Byzantine fault tolerant.
-- **Gateway HA** — single instance; needs a cluster for real load. DPoP replay resistance and the Fabric revocation cache are both scoped to that single instance today — see [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) §5.
-- **Fabric CA credentials** — `adminpw` appears in dev config files, and `scripts/bootstrap-provisioner.sh` defaults `PROVISIONER_CA_SECRET` to `provisionerpw`; replace both before any shared environment.
-- **PQC** — classical crypto only in MVP; ML-DSA/ML-KEM migration path is designed but not built. Transport is already post-quantum-*capable* (TLS 1.3 floor, hybrid ML-KEM key agreement) — this gap is about the identity/signing layer, not the wire.
-- **Grafana auth** — the optional monitoring dashboard (`make monitoring-up`) runs with anonymous viewer access; put it behind real auth (or a VPN/tunnel) before exposing it anywhere but localhost.
-- **JWT introspection is uncached** — every request makes a live call to Keycloak. Local JWKS verification would remove that round-trip, but isn't built.
-
----
-
-## Documentation
-
-**Start here:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — the one walkthrough, from a fresh checkout or from an existing multi-agent system, including the `aif` command reference.
-
-| Doc | What it covers |
+| Folder | What it is |
 |---|---|
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | The full deployment walkthrough — writing a tool server, routing, policy, connecting an agent, known gotchas, the `aif` command reference |
-| [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | Getting the stack itself running for the first time — ports reference, troubleshooting, key design decisions |
-| [`docs/AGENT_MANIFEST.md`](docs/AGENT_MANIFEST.md) | Manifest field reference, scope granularity, tool routing, writing policy (`_param_limits`, `_delegate_allowlist`), Keycloak sync |
-| [`docs/AUTHORING_RULES.md`](docs/AUTHORING_RULES.md) | The constraints on the two files you hand-write — every enforced limit, what defaults bite, and which policy rules must not be weakened |
-| [`docs/PROVIDER_SETUP.md`](docs/PROVIDER_SETUP.md) | Per-provider credential usage — Claude, OpenAI, Gemini, custom/homegrown |
-| [`docs/TOOL_SERVER_SPEC.md`](docs/TOOL_SERVER_SPEC.md) | The header contract your own tool server must satisfy, in any language |
-| [`docs/MTLS_SETUP.md`](docs/MTLS_SETUP.md) | Gateway↔MCP mutual TLS — how it works, verifying it, using it with your own MCP server |
-| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Trusted/untrusted components, threats addressed and not addressed, deployment assumptions |
-| [`docs/ZERO_TRUST.md`](docs/ZERO_TRUST.md) | NIST SP 800-207 tenet-by-tenet positioning — where the Zero Trust claim holds and where it ends |
-| [`sdk/python/README.md`](sdk/python/README.md) | The Python SDK: `AIFAgent`, the cross-language sidecar proxy, the MCP bridge, how the auth works |
-| [`sdk/typescript/README.md`](sdk/typescript/README.md) | The TypeScript/Node SDK — same API shape as Python, zero runtime dependencies |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Project structure, pipeline invariants, running the test suites, commit style |
+| [`gateway/`](gateway/README.md) | The trust gateway: checks, gates, forwarding, decision records, metrics |
+| [`policy/`](policy/README.md) | The OPA policy the gateway evaluates at check 5, and how to change it |
+| [`chaincode/`](chaincode/README.md) | `agentregistry`, `delegationchain`, `revocationmgr` smart contracts |
+| [`network/`](network/README.md) | The Fabric network: organizations, peers, CAs, channel, policies |
+| [`identity-service/`](identity-service/README.md) | Control-plane API that enrolls agents, records delegations, revokes |
+| [`oauth/`](oauth/README.md) | Keycloak realm, bootstrap script and secret flow |
+| [`agents/`](agents/README.md) | Agent manifests you write, and the credential bundles provisioning creates |
+| [`cmd/aif/`](cmd/aif/README.md) | The `aif` CLI: bring-up, agents, tools, connecting clients |
+| [`cmd/provision-agents/`](cmd/provision-agents/README.md) | The provisioner behind `make provision` and `aif agent` |
+| [`cmd/revocation-service/`](cmd/revocation-service/README.md) | A polled, single-service trust anchor for comparison experiments |
+| [`mcp-demo/`](mcp-demo/README.md) | A verification tool server that echoes the identity the gateway verified |
+| [`sdk/`](sdk/README.md) | Python and TypeScript client SDKs |
+| [`scripts/`](scripts/README.md) | Bring-up, secrets, teardown, provisioning wrappers and helpers |
+| [`tests/`](tests/README.md) | Live verification suites |
+| [`monitoring/`](monitoring/README.md) | Optional Prometheus and Grafana |
+| [`docs/`](docs/README.md) | Guides and reference documents |
+
+## Where to go next
+
+- **Run it on a shared machine or integrate your own tools:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), then [`docs/TOOL_SERVER_SPEC.md`](docs/TOOL_SERVER_SPEC.md) and [`docs/MTLS_SETUP.md`](docs/MTLS_SETUP.md).
+- **Write agents:** [`agents/README.md`](agents/README.md), [`sdk/README.md`](sdk/README.md), [`docs/PROVIDER_SETUP.md`](docs/PROVIDER_SETUP.md).
+- **Restrict what agents can do:** [`policy/README.md`](policy/README.md) and [`docs/AUTHORING_RULES.md`](docs/AUTHORING_RULES.md).
+- **Change delegation depth, cache lifetime, passwords or organizations:** the "Change it for your deployment" section of [`gateway/`](gateway/README.md), [`network/`](network/README.md), [`chaincode/`](chaincode/README.md) and [`oauth/`](oauth/README.md).
+- **Review security:** [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+- **Contribute:** [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Before production
+
+The shipped stack uses development defaults. Each item links to where it is configured.
+
+- [ ] **Passwords and secrets.** The Fabric CAs start with `admin:adminpw` and the provisioner enrolls with `provisionerpw` ([`network/README.md`](network/README.md)). Keycloak admin and wallet secrets are generated per install ([`scripts/README.md`](scripts/README.md)).
+- [ ] **Certificates.** The gateway, `mcp-demo` and control-plane certificates are self-signed and valid for 365 days.
+- [ ] **Exposed ports.** Fabric, Keycloak (8080, 9000) and the gateway (9090) are published on all interfaces; identity-service, gateway metrics, Prometheus and Grafana are loopback only. Grafana allows anonymous viewing.
+- [ ] **Keycloak** runs in `start-dev` mode with its embedded database.
+- [ ] **Key custody.** Agent keys in the identity-service wallet are encrypted with `age` (scrypt passphrase); use an HSM or KMS for real deployments. The `system-provisioner` key signs ledger writes and decision records, and is mounted into identity-service, the gateway and `mcp-demo`.
+- [ ] **One gateway process.** DPoP replay protection and the ledger cache are per process, and token introspection calls Keycloak on every request.
+- [ ] **Consensus.** One Raft orderer; crash fault tolerant, not Byzantine fault tolerant.
+- [ ] **Chaincode containers.** The Fabric peers mount the host Docker socket to run chaincode.
+
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) lists what AIF defends against and what it does not.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

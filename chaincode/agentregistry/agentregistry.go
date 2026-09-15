@@ -50,7 +50,7 @@ func (c *AgentRegistryContract) RegisterAgent(ctx contractapi.TransactionContext
 	if mspID != "SecurityOrgMSP" {
 		return fmt.Errorf("only SecurityOrgMSP may register agents, got %s", mspID)
 	}
-	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil {
+	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil { // write gate: see RecordDelegation in delegationchain
 		return fmt.Errorf("only the system-provisioner identity may register agents: %w", roleErr)
 	}
 
@@ -127,7 +127,7 @@ func (c *AgentRegistryContract) UpdateAgentStatus(ctx contractapi.TransactionCon
 	if mspID != "SecurityOrgMSP" {
 		return fmt.Errorf("only SecurityOrgMSP may update agent status, got %s", mspID)
 	}
-	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil {
+	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil { // write gate: see RecordDelegation in delegationchain
 		return fmt.Errorf("only the system-provisioner identity may update agent status: %w", roleErr)
 	}
 

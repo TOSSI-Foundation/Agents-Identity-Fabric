@@ -1,10 +1,16 @@
 # Agent Manifest Format
 
 The **Agent Identity Fabric** provisions AI agents through a single YAML manifest
-file. One manifest → one agent identity: an X.509 certificate issued by the Fabric
-CA, a DPoP-bound Keycloak OAuth2 client, and a signed entry in the Fabric ledger.
+file. One manifest gives one agent identity: an X.509 certificate issued by the Fabric
+CA, a DPoP-bound Keycloak OAuth2 client, and entries in the Fabric ledger (the agent
+record and its root delegation edge).
 
 The output is written to `agents/provisioned/<name>/` after a successful run.
+
+The field table with every default and limit is in
+[`agents/README.md`](../agents/README.md#manifest-fields), and the constraints reference is
+[`AUTHORING_RULES.md`](AUTHORING_RULES.md). This page walks through the manifest and the
+decisions around it.
 
 ---
 
@@ -12,53 +18,68 @@ The output is written to `agents/provisioned/<name>/` after a successful run.
 
 ```yaml
 # Required fields
-name: my-agent                # Unique identifier. Becomes the Fabric enrollmentID
-                              # and the Keycloak clientId. Alphanumeric + hyphens.
+name: my-agent                # Unique name. Becomes the Keycloak clientId, the
+                              # agent's role on the ledger and the output directory
+                              # name. At most 256 characters; characters are not
+                              # checked, so use lowercase letters, digits and
+                              # hyphens. The DID and the Fabric CA enrollment ID
+                              # come from a generated UUID, not from this name.
 
-scope:                        # OAuth2 scopes this agent is authorised to request.
-  - example_tool               # Must use underscore format (example_tool, NOT
-                              # example:tool). Must match an action name your
-                              # policy/gateway.rego checks — see "Writing a
-                              # policy for a new scope" below.
+scope:                        # Action names this agent may call.
+  - example_tool              # Underscore format (example_tool, NOT example:tool).
+                              # Each entry is an action name as the gateway derives
+                              # it from the request (see "Scope naming rules").
 
-owner: you@example.com        # Human identity recorded in the delegation chain.
-                              # Used by the gateway's Check 4 (DelegationChain).
+owner: you@example.com        # Human identity. Stored on the ledger as the agent's
+                              # owner and as the root delegation edge's
+                              # fromIdentity. A value starting with
+                              # did:fabric:agent: makes this agent a sub-delegate
+                              # of that agent.
 
 # Optional fields
 display_name: My Agent        # Human-readable label. Defaults to `name`.
 
-provider: claude              # AI provider hint (documentation only — identity is
-                              # in the harness process, not the model). Accepted
-                              # values: claude | gemini | openai | codex | custom.
+provider: claude              # Informational (identity is in the harness process,
+                              # not the model). Stored in agent.json; the gateway
+                              # never reads it.
 
-model: claude-sonnet-4-6      # Model identifier passed to the provider. Optional.
+model: claude-sonnet-4-6      # Informational: parsed, but not stored anywhere.
 
-tools:                        # Tool names this agent calls through the gateway.
-  - example_tool               # Used to print gateway endpoint URLs after provisioning.
-                              # Does not affect identity issuance or OPA policy.
+tools:                        # Informational. Used for the provisioning summary
+  - example_tool              # and by `make validate-agents` (route validation).
+                              # Access is decided by `scope`, not by this list.
 
-max_delegation_depth: 1       # Maximum delegation chain depth. Enforced by OPA.
-                              # Default: 1.
+max_delegation_depth: 1       # Ceiling of this agent's root delegation edge,
+                              # enforced by the chaincode when a delegation is
+                              # created. Default when omitted: 1.
 
-delegation_expires_hours: 24  # How many hours the delegation chain entry is valid.
-                              # Default: 24.
+delegation_expires_hours: 24  # Lifetime of the root delegation edge in hours.
+                              # Default when omitted: 24.
 
-tags:                         # Arbitrary key-value metadata (no security meaning).
+tags:                         # Informational: parsed, but not stored anywhere.
   - department: engineering
   - environment: staging
 
-source: my-agents/my-agent.md             # Optional: path to a Claude Code agent
-                                           # definition file. If set, `name` and
-                                           # `display_name` are read from its YAML
-                                           # frontmatter if not set in this manifest.
+source: my-agents/my-agent.md             # Optional: path, relative to the repository
+                                           # root, of a file with YAML frontmatter. Its
+                                           # `name` fills an empty `name` and its
+                                           # `description` fills an empty
+                                           # `display_name`.
 ```
+
+`max_delegation_depth` in more detail: the provisioner stores the manifest value as the
+ceiling (`MaxDepth`) of the agent's root delegation edge. The chaincode refuses to create a
+delegation deeper than that ceiling. An agent whose `owner` is another agent's DID is
+sub-delegated: its own `max_delegation_depth` is ignored and it inherits its parent's
+ceiling. Separately, on every request the gateway compares the depth stored on the ledger
+with its compiled-in ceiling of 3 (`MaxDelegationDepth` in `gateway/config.go`). The OPA
+policy sees only that gateway constant, never the manifest value.
 
 ---
 
 ## Scope naming rules
 
-Scopes **must** use underscore notation, not colon notation. The OPA policy and
-Keycloak client scope names both use underscore format:
+Scopes **must** use underscore notation, not colon notation:
 
 | Correct            | Wrong              |
 |--------------------|-------------------|
@@ -66,10 +87,22 @@ Keycloak client scope names both use underscore format:
 | `read_documents`   | `read:documents`   |
 | `restart_worker`   | `restart:worker`   |
 
-The provisioning binary validates scope format and prints a correction hint if
-colon notation is detected. There is otherwise no fixed catalogue of scope
-names to choose from — see "Writing a policy for a new scope" below for how a
-scope name actually takes effect.
+The provisioner rejects an entry that contains `:` and prints the underscore form. A colon
+could never match anyway: the gateway derives the action name from the request path, and a
+path with a colon is not a valid action name.
+
+The action name depends on the HTTP method. A path must be one segment of letters, digits,
+`_` and `.`:
+
+| Request | Action (scope entry) |
+|---|---|
+| `POST`, `PUT` or `PATCH /x` | `x` |
+| `GET` or `HEAD /x` | `read_x` |
+| `DELETE /x` | `delete_x` |
+
+So a manifest granting `example_tool` works with `POST /example_tool` and gets 403 for
+`GET /example_tool`. The SDKs' `call()` sends `POST`. There is otherwise no fixed catalogue of
+scope names; see "Writing a policy for a new scope" below for how a scope name takes effect.
 
 ---
 
@@ -80,36 +113,35 @@ Getting the *name* right (above) is a formatting problem. Getting the
 the direction that quietly gives away more access than intended.
 
 **One scope per real capability, not one scope per backend.** A backend
-server — especially a real MCP server, which usually exposes several
-distinct functions (read, write, list, delete, and so on) — is not itself
+server (especially a real MCP server, which usually exposes several
+distinct functions such as read, write, list and delete) is not itself
 a scope. If you register a single scope that stands in for "everything this
 backend can do," granting that one scope grants all of it at once: there is
 no way to authorize an agent to read without also authorizing it to write
 or delete, because the gateway and OPA only ever see the one name you
-chose. Give each distinct capability its own scope name instead, with its
-own entry in `tools:`, even when several are served by the same backend
-process. The cost is a few more lines in the manifest; the benefit is that
-a scope actually means what a human reviewing an agent's permissions would
-assume it means.
+chose. Give each distinct capability its own scope name instead, even when
+several are served by the same backend process. The cost is a few more lines
+in the manifest; the benefit is that a scope actually means what a human
+reviewing an agent's permissions would assume it means.
 
 **A rule of thumb:** if you would ever plausibly want to grant one part of
-a backend's functionality without the rest — or deny one part while
-allowing the rest — that's two scopes, not one, even if today's agent
+a backend's functionality without the rest, or deny one part while
+allowing the rest, that's two scopes, not one, even if today's agent
 happens to need both.
 
 **This is independent of how many backend processes exist.** Multiple
-scopes can point at the same backend (see `docs/DEPLOYMENT.md`'s per-tool
-routing); one backend process is never itself a reason to collapse its
+scopes can point at the same backend (see "Routing a tool to its backend"
+below); one backend process is never itself a reason to collapse its
 capabilities into a single scope name.
 
 ---
 
 ## Provider field
 
-The `provider` field is **documentation only**. The identity layer (X.509 cert,
-Keycloak client, OPA policy) is identical for every provider. The cert and OAuth2
-client can be used with any AI harness that supports mTLS and client_credentials
-flows.
+The `provider` field is **informational**. The identity layer (X.509 cert,
+Keycloak client, OPA policy) is identical for every provider. It is stored in
+`agent.json`, and `scripts/provision.sh` uses it to pick the usage snippet it prints
+(`claude`, `openai`, `gemini`; anything else gets the generic snippet).
 
 | Provider | Notes |
 |----------|-------|
@@ -119,6 +151,8 @@ flows.
 | `codex`  | OpenAI Codex harness |
 | `custom` | Any other harness or multi-provider setup |
 
+Wiring each provider to the SDK is described in [`PROVIDER_SETUP.md`](PROVIDER_SETUP.md).
+
 ---
 
 ## Running the provisioner
@@ -127,19 +161,31 @@ flows.
 # Provision all manifests in agents/
 make provision
 
-# Force-reprovision an agent that already exists
+# Revoke and re-issue every active agent in agents/
 make provision-reprovision
-
-# ...or drive the provisioner directly. There is no root go.mod (this is a
-# multi-module tree), so `go run` must be invoked from inside the module:
-cd cmd/provision-agents && go run . --agents-dir agents/ \
-  --root "$(git rev-parse --show-toplevel)" --reprovision
 ```
 
-Prerequisites: `make up` must be running (identity service on
-`https://127.0.0.1:8082` — HTTPS with a required client certificate — and
-Keycloak on `http://localhost:8080`). The provisioner reads
-`KEYCLOAK_ADMIN_PASSWORD` from `oauth/.env`.
+With `aif`, the equivalents are `aif agent agents/my-agent.yaml` and
+`aif agent agents/my-agent.yaml --reprovision`. Both provision every manifest in `agents/`,
+not only the file you name. `make provision --reprovision` does not work.
+
+To drive the provisioner directly, export the control-plane client certificate first
+(identity-service requires it), then run it from inside its module:
+
+```bash
+ROOT="$(pwd)"                     # run from the repository root
+export AIF_IDENTITY_URL=https://localhost:8082
+export AIF_IDENTITY_CLIENT_CERT="$ROOT/identity-service/tls/client.crt"
+export AIF_IDENTITY_CLIENT_KEY="$ROOT/identity-service/tls/client.key"
+export AIF_IDENTITY_CA="$ROOT/identity-service/tls/client-ca.crt"
+cd cmd/provision-agents && go run . --agents-dir agents/ --root "$ROOT" --reprovision
+```
+
+Prerequisites: the stack must be up (`make up`), with identity-service on
+`https://127.0.0.1:8082` (HTTPS with a required client certificate) and Keycloak on
+`http://localhost:8080`. The provisioner reads `KEYCLOAK_ADMIN_PASSWORD` from `oauth/.env`.
+Flags, inputs and every provisioning step are in
+[`cmd/provision-agents/README.md`](../cmd/provision-agents/README.md).
 
 ---
 
@@ -149,144 +195,36 @@ After a successful run, `agents/provisioned/<name>/` contains:
 
 | File        | Perms | Contents |
 |-------------|-------|----------|
-| `agent.crt` | 0644  | PEM-encoded X.509 certificate (public) |
-| `agent.key` | 0600  | PEM-encoded EC private key — **store securely, never commit** |
-| `agent.env` | 0600  | Shell-sourceable credentials (client ID, client secret, paths) |
-| `agent.json`| 0644  | Non-secret metadata: agent_id, DID, scope, owner, provisioned_at |
+| `agent.crt` | 0644  | PEM-encoded X.509 certificate (public), CN `agent-<uuid>` |
+| `agent.key` | 0600  | PEM-encoded private key. **Store securely, never commit.** |
+| `agent.env` | 0600  | Nine settings read by the SDKs, including the Keycloak client secret |
+| `agent.json`| 0644  | Non-secret metadata: `name`, `display_name`, `agent_id`, `did`, `provider`, `scope`, `owner`, `max_delegation_depth`, `delegation_expires_hours`, `keycloak_client_id`, `provisioned_at` |
 
-The **private key** is returned exactly once by the identity service and immediately
+The **private key** is returned exactly once by identity-service and immediately
 written to `agent.key`. It is never logged. If lost, use
 `make provision-reprovision` to issue a new identity.
 
-`agents/provisioned/` is gitignored. Never commit it.
+`agents/provisioned/` is gitignored. Never commit it. The `agent.env` keys are listed in
+[`cmd/provision-agents/README.md`](../cmd/provision-agents/README.md#output-bundle).
 
 ---
 
 ## Using provisioned credentials
 
-### Shell
+Every gateway request needs the agent's client certificate over mTLS, a DPoP-bound access
+token in `Authorization` (the gateway accepts both `DPoP <token>` and `Bearer <token>`), and
+a fresh `DPoP` proof header whose `ath` matches that token. A plain `curl` with only a token
+is refused. Use one of these paths instead:
 
-```bash
-source agents/provisioned/my-agent/agent.env
+- **Python:** `AIFAgent.from_env("agents/provisioned/my-agent/agent.env")`, then
+  `agent.call("example_tool", {...})`. See [`sdk/python/README.md`](../sdk/python/README.md).
+- **TypeScript:** `AIFAgent.fromEnv(...)`. See [`sdk/typescript/README.md`](../sdk/typescript/README.md).
+- **Shell or any other language:** `aif connect curl my-agent` starts a local proxy on
+  `127.0.0.1` that adds mTLS, the token and the proof; send plain HTTP to it.
+- **Desktop MCP hosts:** `aif connect claude my-agent` or `aif connect cursor my-agent`.
 
-# Get a DPoP-bound access token
-TOKEN=$(curl -s -X POST "$KEYCLOAK_TOKEN_URL" \
-  --cert "$AGENT_CERT_PATH" --key "$AGENT_KEY_PATH" \
-  -d "grant_type=client_credentials" \
-  -d "client_id=$AGENT_CLIENT_ID" \
-  -d "client_secret=$AGENT_CLIENT_SECRET" \
-  -d "scope=$AGENT_SCOPE" | jq -r .access_token)
-
-# Call the gateway (gateway enforces mTLS + DPoP + JWT + Fabric + OPA)
-curl -X POST https://localhost:9090/example_tool \
-  --cacert gateway/tls/server.crt \
-  --cert "$AGENT_CERT_PATH" --key "$AGENT_KEY_PATH" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"query": "hello"}'
-```
-
-> **Note:** Full DPoP binding (RFC 9449) requires generating a DPoP proof JWS and
-> adding a `DPoP:` header on both the token request and the gateway call. The shell
-> snippet above uses a plain Bearer token for illustration. See the Go and Python
-> snippets below for DPoP-capable examples.
-
-### Go harness
-
-```go
-package main
-
-import (
-    "bufio"
-    "crypto/ecdsa"
-    "crypto/elliptic"
-    "crypto/rand"
-    "net/http"
-    "net/url"
-    "os"
-    "strings"
-)
-
-func loadEnv(path string) map[string]string {
-    f, _ := os.Open(path)
-    defer f.Close()
-    m := map[string]string{}
-    sc := bufio.NewScanner(f)
-    for sc.Scan() {
-        line := sc.Text()
-        if idx := strings.IndexByte(line, '='); idx > 0 {
-            m[line[:idx]] = line[idx+1:]
-        }
-    }
-    return m
-}
-
-func main() {
-    env := loadEnv("agents/provisioned/my-agent/agent.env")
-
-    // mTLS client certificate
-    cert, _ := tls.LoadX509KeyPair(env["AGENT_CERT_PATH"], env["AGENT_KEY_PATH"])
-    tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}}
-    client := &http.Client{Transport: &http.Transport{TLSClientConfig: tlsCfg}}
-
-    // DPoP key pair (one per agent session)
-    dpopKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-    _ = dpopKey // pass to your DPoP proof generator
-
-    // Token request with DPoP proof
-    tokenResp, _ := client.PostForm(env["KEYCLOAK_TOKEN_URL"], url.Values{
-        "grant_type":    {"client_credentials"},
-        "client_id":     {env["AGENT_CLIENT_ID"]},
-        "client_secret": {env["AGENT_CLIENT_SECRET"]},
-        "scope":         {env["AGENT_SCOPE"]},
-    })
-    // Parse tokenResp to get access_token, then call the gateway. Note the
-    // scheme is Bearer, not DPoP: the gateway's extractBearer matches the
-    // literal "Bearer " prefix, even though the token itself is DPoP-bound.
-    //   req.Header.Set("Authorization", "Bearer "+accessToken)
-    //   req.Header.Set("DPoP", buildDPoPProof(dpopKey, "POST", gatewayURL))
-    _ = tokenResp
-}
-```
-
-### Python harness
-
-```python
-import os, requests
-
-def load_env(path):
-    env = {}
-    for line in open(path):
-        line = line.strip()
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            env[k] = v
-    return env
-
-env = load_env("agents/provisioned/my-agent/agent.env")
-
-# mTLS session — present agent cert on every connection
-session = requests.Session()
-session.cert = (env["AGENT_CERT_PATH"], env["AGENT_KEY_PATH"])
-
-# Get token (add DPoP proof header per RFC 9449 for full binding)
-token_resp = session.post(env["KEYCLOAK_TOKEN_URL"], data={
-    "grant_type":    "client_credentials",
-    "client_id":     env["AGENT_CLIENT_ID"],
-    "client_secret": env["AGENT_CLIENT_SECRET"],
-    "scope":         env["AGENT_SCOPE"],
-})
-access_token = token_resp.json()["access_token"]
-
-# Call the gateway
-resp = session.post(
-    "https://localhost:9090/example_tool",
-    headers={"Authorization": f"Bearer {access_token}"},   # Bearer, not DPoP
-    verify="gateway/tls/server.crt",
-    json={"query": "hello"},
-)
-print(resp.status_code, resp.json())
-```
+[`sdk/README.md`](../sdk/README.md) compares these paths, and
+[`agents/README.md`](../agents/README.md#use-the-bundle) has short examples of each.
 
 ---
 
@@ -297,49 +235,49 @@ print(resp.status_code, resp.json())
    cp agents/_template.yaml agents/my-new-agent.yaml
    ```
 
-2. Edit `name`, `scope`, `owner` in `agents/my-new-agent.yaml`.
+2. Edit `name`, `scope`, `owner` in `agents/my-new-agent.yaml`. Keep the file name equal to
+   `name`.
 
 3. Run the provisioner:
    ```bash
    make provision
    ```
 
-The provisioner will:
+The provisioner, through identity-service and Keycloak, will:
 - Enroll the agent with the Fabric CA (X.509 cert)
 - Register the DID and cert hash on the Fabric ledger
-- Record the delegation chain entry with TTL
-- Create a DPoP-enabled Keycloak OAuth2 client
-- Add the gateway-audience mapper
-- Assign requested scopes as optional client scopes
+- Record the root delegation edge with its expiry
+- Create a DPoP-bound Keycloak OAuth2 client
+- Add the `gateway-audience` mapper
+- Assign the requested scopes as optional client scopes
 - Write `agents/provisioned/my-new-agent/` with all credentials
 
-No manual Keycloak UI steps needed — scopes are auto-created (see "Keycloak
+No manual Keycloak UI steps are needed: scopes are created when missing (see "Keycloak
 scopes and staying in sync" below). There is no fixed number of agents you can
-provision; `make provision` picks up every `agents/*.yaml` file.
+provision; `make provision` picks up every `agents/*.yaml` file whose name does not start
+with `_`.
 
 ---
 
 ## Routing a tool to its backend
 
-A manifest's `scope`/`tools` entries only say a name is *authorized* — they
-say nothing about where a request for that name actually goes. That's a
-separate, deliberately separate concern: `cmd/provision-agents/
-tool-endpoints.yaml`.
+A manifest's `scope` entries only say a name is *authorized*. They
+say nothing about where a request for that name actually goes. That is a
+separate concern: `cmd/provision-agents/tool-endpoints.yaml`.
 
-**Two ways a tool name resolves to a backend, chosen by one setting.** If
-`TOOL_ROUTES_PATH` is unset in `.env` (the default), every action goes to a
-single `DOWNSTREAM_URL` — correct when one agent's tools all live behind
-one backend process, and the simplest starting point. If
-`TOOL_ROUTES_PATH=/app/tool-routes.yaml` is set, the gateway instead reads
-`tool-endpoints.yaml` and routes each action to its own registered
-backend — correct once different tool names need to reach different
-servers. Turning this on is **fail-closed and global**: every action any
-agent might request needs an entry once it's on, not just the ones being
-added right now — an action with no entry gets a 502, not a silent
-fall-through to `DOWNSTREAM_URL`.
+**Two ways an action resolves to a backend, chosen by one setting.** If
+`TOOL_ROUTES_PATH` is unset in the root `.env` (the default), every action goes to a
+single `DOWNSTREAM_URL`. That is correct when all tools live behind
+one backend process, and it is the simplest starting point. If
+`TOOL_ROUTES_PATH=/app/tool-routes.yaml` is set and the file has at least one entry, the
+gateway instead routes each action to its own registered backend. Turning this on is
+**fail-closed and global**: every action any agent might request needs an entry, not
+just the ones being added right now. An action with no entry gets a 502, not a
+fall-through to `DOWNSTREAM_URL`. Route keys are derived action names, so `GET /tool_a`
+needs a route named `read_tool_a`.
 
-`.env` never holds the routes themselves — it's a one-line switch.
-`tool-endpoints.yaml` is the actual routing table, and unlike `.env` it's
+`.env` never holds the routes themselves; it is a one-line switch.
+`tool-endpoints.yaml` is the routing table, and unlike `.env` it's
 tracked in git, since it's meant to be reviewed the same as any other
 config.
 
@@ -347,23 +285,21 @@ config.
 ```bash
 aif tool add <tool_name> --url <backend-base-url>
 ```
-The URL is a base address only, no path — the original `/<tool_name>` path
+The URL is a base address only, no path. The original `/<tool_name>` path
 is preserved when the gateway proxies the request.
 
 **Adding several at once.** `aif tool <routes-file.yaml>...` reads one or
-more files shaped exactly like `tool-endpoints.yaml` itself — a `tools:`
-map — and merges every entry in:
+more files shaped like `tool-endpoints.yaml` itself (a `tools:` map)
+and merges every entry in:
 ```yaml
 tools:
   <tool_name>:
     url: <backend-base-url>
 ```
-This scales better than repeated `aif tool add` calls once there's more
-than a couple of routes to register.
 
 **Fronting a real MCP server instead of a plain HTTP backend.** Use
 `mcp_command` instead of `url` (or `aif tool add <tool_name> --mcp-command
-"..."` for one at a time) — a real MCP server speaks stdio JSON-RPC, not
+"..."` for one at a time). A real MCP server speaks stdio JSON-RPC, not
 this gateway's header contract, so `aif_client.mcp_adapter` is started in
 the background to bridge it, and the route records the adapter's own
 address, not the MCP server's:
@@ -372,65 +308,64 @@ tools:
   <tool_name>:
     mcp_command: "<the command that starts your MCP server>"
 ```
-`mcp_command` is never itself written back to `tool-endpoints.yaml` — only
-the resolved adapter address is, the same as a plain `url` entry ends up
-looking.
 
-**Same restart requirement as a policy edit, below.** Both
-`TOOL_ROUTES_PATH` being newly set and `tool-endpoints.yaml`'s content
-changing are only read by the gateway at process start —
-`docker compose restart gateway` applies here too, unless this is all
-configured before the stack's very first `aif up`.
+**Applying a change.** The gateway reads the routes file only at process start. After
+editing `tool-endpoints.yaml`, run `docker compose restart gateway`. Setting or changing
+`TOOL_ROUTES_PATH` in the root `.env` changes the container's environment, so run
+`docker compose up -d gateway` instead.
+
+The file format and its readers are in
+[`cmd/provision-agents/README.md`](../cmd/provision-agents/README.md#tool-endpointsyaml), and
+the `aif tool` commands in [`cmd/aif/README.md`](../cmd/aif/README.md#aif-tool).
 
 ---
 
 ## Writing a policy for a new scope
 
-There is no fixed catalogue of scope names — `policy/gateway.rego` (214
-lines, 76 of them non-comment) predefines no allowlist. This section is the
-orientation the rest of this doc assumes: enough to write a policy for a new scope, not a full Rego
-tutorial.
+There is no fixed catalogue of scope names: `policy/gateway.rego` predefines no allowlist.
+This section is enough orientation to decide whether you need to edit the policy. The full
+reference is [`policy/README.md`](../policy/README.md).
 
-**Where it lives.** `policy/gateway.rego`. The gateway loads it once at
-startup from `OPA_BUNDLE_PATH` (default `../policy`) and compiles it into a
-prepared query it reuses for every request — see "The restart requirement"
-below before you start editing.
+**Where it lives.** `policy/gateway.rego`. The gateway loads every `.rego` file in
+`OPA_BUNDLE_PATH` (`/app/policy` in the container, the read-only mount of `policy/`) once at
+startup and compiles them into a prepared query it reuses for every request.
 
 **What `allow` requires.** `default allow := false`. A request is allowed
 only when **all six** of these hold at once:
 
-- `scope_match` — the requested action is an exact token in `input.scope`
+- `scope_match`: the requested action is an exact token in `input.scope`
   (the space-separated scope string from the agent's Keycloak token, sourced
   from your manifest's `scope:` list).
-- `ledger_scope_match` — the requested action is also present in
+- `ledger_scope_match`: the requested action is also present in
   `input.ledger_scope`, the effective scope the Fabric chaincode derived by
   intersecting every edge in the delegation chain up to the human root. This
   is not read from the token; an absent or empty `ledger_scope` denies, with
   no exception.
-- `params_ok` — see `_param_limits` below.
-- `depth_ok` — `input.delegation_depth` is between 1 and
+- `params_ok`: see `_param_limits` below.
+- `depth_ok`: `input.delegation_depth` is between 1 and `input.max_delegation_depth`, which
+  is the gateway's compiled-in `MaxDelegationDepth` (3), not the manifest's
   `max_delegation_depth`.
-- `chain_valid` — the delegation chain hasn't passed `chain_expires_at`, if
+- `chain_valid`: the delegation chain hasn't passed `chain_expires_at`, if
   set.
-- `delegation_ok` — if the caller claims a delegation via `X-Delegated-By`,
-  the claimed delegator's `_delegate_allowlist` entry must name this agent.
-  A request that sends no such header passes unconditionally.
+- `delegation_ok`: if the caller claims a delegation via `X-Delegated-By`,
+  the calling agent's name must be listed under the claimed delegator in
+  `_delegate_allowlist`. A request that sends no such header passes this rule.
 
 **Do you need to edit the policy at all for a new scope?** Usually not.
-`scope_match` and `ledger_scope_match` don't enumerate scope names — they
-just check whether the requested action appears in whatever `input.scope`
-and `input.ledger_scope` turn out to contain. `make provision` threads your
-manifest's `scope:` list into both the Keycloak token and the ledger
-delegation record automatically. So adding a new scope is normally just:
-add the name to your manifest's `scope:` (and `tools:`) list, then
+`scope_match` and `ledger_scope_match` don't enumerate scope names; they
+check whether the requested action appears in whatever `input.scope`
+and `input.ledger_scope` contain. `make provision` threads your
+manifest's `scope:` list into both the Keycloak client and the ledger
+delegation edge. So adding a new scope is normally:
+add the name to your manifest's `scope:` list, then
 `make provision` (or `make provision-reprovision` if the agent already
-exists). You only need to touch `policy/gateway.rego` itself to add a **parameter-level**
-constraint on that action.
+exists). You only need to touch `policy/gateway.rego` to add a **parameter-level**
+constraint or a rule of your own.
 
-**`_param_limits` — constraining what a call actually does.** Scope answers
+**`_param_limits`: constraining what a call actually does.** Scope answers
 "may this agent call `example_tool`?" It says nothing about the request
-body. `_param_limits` maps an action name to per-parameter bounds — a
-`min`, a `max`, or both:
+body. `_param_limits` maps an action name to per-parameter bounds (a
+`min`, a `max`, or both):
 
 ```rego
 _param_limits := {
@@ -438,55 +373,43 @@ _param_limits := {
 }
 ```
 
-Ships with two worked entries — `k8s.get_pod_logs.tailLines` (1–2000) and
-`scale_service.replicas` (1–8) — kept as examples of the shape; an action
-absent from the map has no parameter constraint, so neither affects your own
-actions. `policy/gateway.rego` is otherwise a framework file, not a
-deployment's config, the same way `agents/` ships with no manifests and
-`tool-endpoints.yaml` ships with no routes. Add entries for your own
-actions, in your own deployment; either `min` or `max` alone is enough when
-only one side needs constraining. An action absent from the map has no
-parameter constraint. A parameter that's absent, non-numeric, or outside
-whichever bound is set fails closed (denied), by design — see the comments
-directly above `_param_within` in `gateway.rego` for the reasoning per
-case.
+It ships with two example entries, `k8s.get_pod_logs` (`tailLines` 1 to 2000) and
+`scale_service` (`replicas` 1 to 8). Replace them with entries for your own actions. An
+action absent from the map has no parameter constraint. For a listed action, a bounded
+parameter must be present: a parameter that is absent, not a JSON number, or outside a set
+bound is denied. An omitted side is unbounded, so a max-only bound accepts negative numbers.
+Because an absent bounded parameter denies, make that parameter required in the tool's own
+input schema at the same time.
 
-**Beyond a min/max range — a dedicated policy file.** `_param_limits` only
-expresses "this parameter must stay within this numeric range." If a
-constraint needs anything else — a non-numeric check, a comparison between
-two parameters, a condition spanning more than one field — it doesn't fit
-that map, and has to be written as its own Rego rule instead.
+**Beyond a min/max range: a rule of your own.** `_param_limits` only
+expresses "this parameter must stay within this numeric range." A non-numeric check, a
+comparison between two parameters, or a condition spanning more than one field has to be
+written as its own Rego rule. Write that rule in `policy/gateway.rego` and add its name as one
+more line in the `allow` body. Keep the rule and both maps in `gateway.rego`: the gateway
+unit tests load only that file, so an `allow` body naming a rule from a second file fails to
+compile there, and a second definition of `_param_limits` with a different value in another
+file makes every request fail closed (for `_delegate_allowlist`, requests that send
+`X-Delegated-By`). A worked example is in
+[`policy/README.md`](../policy/README.md#add-a-new-rule).
 
-The pattern: a new file in `policy/` (any filename, same `package gateway`
-as `gateway.rego`), defining one rule that evaluates to `true` or `false`
-for your action, plus **one line** added to `gateway.rego`'s existing
-`allow if { ... }` block, referencing that rule by name. This one line is
-unavoidable — OPA only lets a second file in the same package add
-*alternative* ways to satisfy an existing rule (an OR across `if` bodies);
-it cannot restrict a rule that doesn't already reference it. There is no
-way to add a policy constraint without this one touch to the framework's
-own file, today.
-
-**The rule must default to `false`, never `true` — this is easy to get
+**The rule must default to `false`, never `true`. This is easy to get
 backwards.** It's tempting to reason "no opinion means allow, same as an
 action with no entry in `_param_limits`," and write
 `default <rule_name> := true`. That reasoning is wrong, and the failure is
-silent: OPA's `default` fires whenever none of the rule's `if` bodies match
-*any* case — including the case that was supposed to be denied. A
+silent: OPA's `default` applies whenever none of the rule's `if` bodies match,
+including the case that was supposed to be denied. A
 restrictive rule with a `true` default adds no restriction at all; every
-input that doesn't happen to match one of your `if` branches falls through
+input that doesn't match one of your `if` branches falls through
 to `true` and is allowed, including the exact input the rule exists to
 block. Default to `false`, and write `if` bodies only for the cases that
-should be *allowed* — the same shape `_param_limits` and every other rule
-in `gateway.rego` already uses.
+should be *allowed*.
 
-Verify a new rule like this against the real `opa` binary before it ships,
-not by reading it — this exact mistake was caught live that way, not by
-inspection.
+Test a new rule against real inputs before it ships, not by reading it; see
+[`policy/README.md`](../policy/README.md#testing).
 
-**The restart requirement.** The gateway compiles `policy/gateway.rego` once
-at process start and reuses that compiled query for every request after —
-there is no file watch and no reload endpoint. An edit to the policy has no
+**The restart requirement.** The gateway compiles the policy once
+at process start and reuses that compiled query for every request after.
+There is no file watch and no reload endpoint. An edit to the policy has no
 effect until the gateway restarts:
 
 ```bash
@@ -495,16 +418,14 @@ docker compose restart gateway
 
 ## Restricting which agents a supervisor may delegate to
 
-A supervisor-style agent (one that orchestrates other, independently
-provisioned agents rather than calling tools itself) can claim, per request,
-that it's acting on behalf of a delegation from another named agent — an
-`X-Delegated-By: <parent-agent-name>` header, set by the caller on the child
-agent's own call. Neither SDK adds it automatically, so pass it explicitly:
-`agent.call(tool, body, headers={"X-Delegated-By": "<parent>"})`. This claim
-carries no authority by itself: the caller
-still has to pass every other check (its own scope, its own cert, its own
-depth) — the claim only adds one more gate on top, checked against the
-*named parent's* own allow-list.
+A caller can claim, per request, that it is acting on behalf of a delegation from another
+named agent by sending `X-Delegated-By: <parent-agent-name>` on the child agent's own call.
+Neither SDK adds it automatically, so pass it explicitly:
+`agent.call(tool, body, headers={"X-Delegated-By": "<parent>"})`. The local proxy does not
+forward client headers, so this header cannot be sent through it. The claim carries no
+authority by itself: the caller still has to pass every other check (its own scope, its own
+cert, its own depth). The claim only adds one more gate, checked against the
+*named parent's* allow-list.
 
 **`_delegate_allowlist`** in `policy/gateway.rego` maps a delegating agent's
 name to the names of agents it may delegate to:
@@ -515,38 +436,38 @@ _delegate_allowlist := {
 }
 ```
 
-Ships empty — a request that never sends `X-Delegated-By` is completely unaffected regardless of what's in this map;
-it only ever adds a restriction, and only for callers that opt into
-claiming a delegation at all. A claimed parent absent from the map, or a
-caller not on that parent's list, fails closed (denied) — same shape as an
-unbounded `_param_limits` lookup.
+It ships empty. A request that never sends `X-Delegated-By` is unaffected by this map.
+A request that sends the header is denied unless the claimed parent is in the map and lists
+the caller, so with the shipped empty map every request carrying `X-Delegated-By` is refused
+with 403. This is the same fail-closed shape as an absent bounded parameter in
+`_param_limits`: missing data denies.
 
-**This is independent of `max_delegation_depth`.** That field still governs
-how deep a chain may go, set once at provisioning time on each agent's own
-manifest. `_delegate_allowlist` governs a different question — not "how
-many hops," but "hops to *whom*" — and doesn't change any agent's own
+**This is independent of `max_delegation_depth`.** Depth is governed by the ledger: the
+root edge's ceiling comes from the manifest at provisioning time, sub-delegated agents
+inherit their parent's ceiling, and the gateway also refuses a stored depth above its
+compiled-in ceiling of 3. `_delegate_allowlist` governs a different question: not "how
+many hops," but "hops to *whom*." It doesn't change any agent's own
 depth or scope. A specialist named on a supervisor's allow-list still only
-has whatever scope its *own* manifest grants it; being delegate-able adds
+has whatever scope its own identity grants it; being delegate-able adds
 no capability by itself.
 
-**Same restart requirement as above** — this is still `gateway.rego`.
+**Same restart requirement as above**: this is still `gateway.rego`.
 
 ## Keycloak scopes and staying in sync
 
 You do not pre-register scopes in Keycloak. When `make provision` runs, the
 provisioner looks up each manifest scope by name in Keycloak and creates the
 client scope if it doesn't already exist, then attaches it to the agent's
-client as an optional scope — this happens automatically on every
-`make provision` run.
+client as an optional scope. A failure for one scope is only a warning and skips that scope.
 
 The same scope string has to agree, lexically, across four places for a
 request to be authorized: (1) the manifest's `scope:` list, (2) the
 Keycloak client scope, (3) the token's `scope` claim and the ledger
-delegation scope, and (4) what `policy/gateway.rego` checks the request
-against. `make provision` threads one string through (1)-(3) in a single
+delegation scope, and (4) the action name the gateway derives from the request. `make
+provision` threads one string through (1) to (3) in a single
 run, so they agree by construction as long as that's the only path you use.
 They can drift apart if you edit Keycloak or the ledger by hand outside of
-`make provision` — e.g. renaming a scope in the manifest after the Keycloak
+`make provision`, for example by renaming a scope in the manifest after the Keycloak
 client scope and ledger delegation already exist under the old name.
 
 ---
@@ -554,16 +475,24 @@ client scope and ledger delegation already exist under the old name.
 ## Idempotency and reprovisioning
 
 Running `make provision` twice on the same manifest is safe:
-- If `agents/provisioned/<name>/agent.json` exists and the agent is `active`, the
-  run is skipped.
-- Use `make provision-reprovision` to revoke the old agent and issue new credentials.
+- If `agents/provisioned/<name>/agent.json` exists, the agent is `active` on the ledger, and
+  `agent.env` is present, the run is skipped. An active agent whose `agent.env` is missing
+  fails instead, to avoid creating a duplicate identity.
+- Use `make provision-reprovision` (or `aif agent <file> --reprovision`) to revoke the old
+  agent and issue new credentials. This applies to every active agent in `agents/`.
 
 ```bash
 make provision-reprovision
 ```
 
-Reprovisioning issues a new UUID, new X.509 cert, and new Keycloak client secret.
-The old `agent.env` becomes invalid immediately on revocation.
+Reprovisioning issues a new UUID, DID and X.509 cert. It deletes the old Keycloak client
+and creates a new one with a new secret; if the delete fails (a warning), the existing
+client and its secret are reused. After revocation, the gateway refuses the old identity
+once the revocation is committed to the ledger and the gateway's ledger cache entry has
+expired (`HLF_CACHE_TTL`, 25 s by default).
+
+The full skip and reprovision table is in
+[`cmd/provision-agents/README.md`](../cmd/provision-agents/README.md#skip-and-reprovision).
 
 ---
 
@@ -575,6 +504,6 @@ secrets that **must never be committed**.
 `agents/*.yaml` (personal manifests) are also gitignored to prevent accidental
 commit of owner email addresses or internal scope names.
 
-`agents/_template.yaml` is tracked and exempted from that ignore rule — it's
+`agents/_template.yaml` is tracked and exempted from that ignore rule. It's
 the one reference manifest kept in the repo. Copy it to get started (see
 "Adding another agent" above).

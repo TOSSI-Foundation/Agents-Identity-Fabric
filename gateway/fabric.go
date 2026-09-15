@@ -261,7 +261,7 @@ func (f *fabricCheck) Check(ctx context.Context, agentDID string) (*FabricResult
 	}
 	var revoked bool
 	if err := json.Unmarshal(revBytes, &revoked); err != nil {
-		// Tolerate string "true"/"false" from the chaincode, else fail closed.
+		// The chaincode returns a JSON bool; anything that does not parse fails closed.
 		switch string(revBytes) {
 		case "true":
 			revoked = true

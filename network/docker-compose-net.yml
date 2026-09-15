@@ -56,6 +56,16 @@ services:
 
   ############################################################
   # SecurityOrg Peer
+  #
+  # Each organization runs one peer, peer0. To add a peer (for example peer1) to
+  # an organization: copy its service block with new names, ports and volume;
+  # register and enroll the peer's MSP and TLS identities in
+  # scripts/network-up.sh; join it to the channel as in scripts/create-channel.sh;
+  # and install the chaincodes on it (scripts/deploy-cc.sh only targets peer0).
+  #
+  # The Docker socket mount lets the peer build and start chaincode containers.
+  # It gives the container control of the host's Docker daemon; this is a Fabric
+  # requirement for this chaincode mode, not something AIF uses.
   ############################################################
   peer0.securityorg.example.com:
     container_name: peer0.securityorg.example.com
@@ -75,7 +85,7 @@ services:
       - CORE_PEER_LOCALMSPID=SecurityOrgMSP
       - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
       # Chaincode keepalive: peer sends a KEEPALIVE data frame to the chaincode
-      # every 30s. Fixes the "too_many_pings"/ENHANCE_YOUR_CALM crash — without
+      # every 30s. Fixes the "too_many_pings"/ENHANCE_YOUR_CALM crash: without
       # periodic data on an idle stream, the chaincode shim's hardcoded 60s
       # client keepalive pings accrue strikes (gRPC has no grace window,
       # grpc/grpc#28830) and the peer's chaincode-facing gRPC server (hardcoded
@@ -128,7 +138,7 @@ services:
       - CORE_PEER_GOSSIP_EXTERNALENDPOINT=peer0.businessorg.example.com:9051
       - CORE_PEER_LOCALMSPID=BusinessOrgMSP
       - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
-      # Chaincode keepalive — see SecurityOrg peer above for full rationale.
+      # Chaincode keepalive: see the SecurityOrg peer above for the full rationale.
       # Sends a KEEPALIVE data frame to the chaincode every 30s so the shim's
       # 60s client pings never accrue strikes -> no too_many_pings GOAWAY.
       - CORE_CHAINCODE_KEEPALIVE=30
@@ -177,7 +187,7 @@ services:
       - CORE_PEER_GOSSIP_EXTERNALENDPOINT=peer0.auditorg.example.com:11051
       - CORE_PEER_LOCALMSPID=AuditOrgMSP
       - CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp
-      # Chaincode keepalive — see SecurityOrg peer above for full rationale.
+      # Chaincode keepalive: see the SecurityOrg peer above for the full rationale.
       # Sends a KEEPALIVE data frame to the chaincode every 30s so the shim's
       # 60s client pings never accrue strikes -> no too_many_pings GOAWAY.
       - CORE_CHAINCODE_KEEPALIVE=30

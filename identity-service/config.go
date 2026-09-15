@@ -63,7 +63,7 @@ func loadConfig() (*config, error) {
 		ProvisionerCertPath: env("PROVISIONER_CERT_PATH", "keystore/provisioner-cert.pem"),
 		ProvisionerKeyPath:  env("PROVISIONER_KEY_PATH", "keystore/provisioner-key.pem"),
 
-		CAAdminSecret: env("CA_ADMIN_SECRET", "adminpw"),
+		CAAdminSecret: env("CA_ADMIN_SECRET", "adminpw"), // dev default; must equal the SecurityOrg CA bootstrap password
 
 		CAURL:     env("CA_URL", "https://localhost:7054"),
 		CAName:    env("CA_NAME", "ca-securityorg"),
@@ -76,15 +76,15 @@ func loadConfig() (*config, error) {
 		ChannelName: env("CHANNEL_NAME", "agent-trust-channel"),
 
 		WalletDir:        env("WALLET_DIR", "keystore/agents"),
-		WalletPassphrase: os.Getenv("WALLET_PASSPHRASE"),
+		WalletPassphrase: os.Getenv("WALLET_PASSPHRASE"), // required; changing it makes existing wallet files unreadable
 
 		TLSCertPath:      os.Getenv("IDENTITY_TLS_CERT"),
 		TLSKeyPath:       os.Getenv("IDENTITY_TLS_KEY"),
 		ClientCAPath:     os.Getenv("IDENTITY_CLIENT_CA"),
 		AllowedClientCNs: os.Getenv("IDENTITY_ALLOWED_CLIENT_CNS"),
 
-		WriteCNs:  os.Getenv("IDENTITY_WRITE_CNS"),
-		RevokeCNs: os.Getenv("IDENTITY_REVOKE_CNS"),
+		WriteCNs:  os.Getenv("IDENTITY_WRITE_CNS"),  // comma-separated; each CN must also be in IDENTITY_ALLOWED_CLIENT_CNS
+		RevokeCNs: os.Getenv("IDENTITY_REVOKE_CNS"), // same rule; unset disables the role check for revoke
 	}
 
 	// mTLS is all-or-nothing: partial material is a misconfiguration that would

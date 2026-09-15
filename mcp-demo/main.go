@@ -2,17 +2,17 @@
 //
 // It performs NO function of its own. Its sole job is to be a verification
 // sink that proves a request reaching it was already vetted by the trust
-// gateway's 5-check pipeline (mTLS -> DPoP -> JWT -> Fabric ledger -> OPA) —
+// gateway's 5-check pipeline (mTLS -> DPoP -> JWT -> Fabric ledger -> OPA),
 // not a sample tool server. It exposes exactly one neutral endpoint:
 //
-//	POST /example_tool     — verification sink: echoes back agent_did,
-//	                          human_sub, delegation_depth, hlf_verified
-//	GET  /health            — liveness probe
+//	POST /example_tool     verification sink: returns JSON with tool, status,
+//	                       attributed_to, agent_did, delegation_depth, hlf_verified
+//	GET  /health           liveness probe (behind the same mTLS listener)
 //
-// The server has ZERO authentication logic. It reads five gateway-injected headers
-// and executes the tool. If the headers are absent or X-HLF-Verified is not "true",
-// it refuses with 403 and logs a security warning — defense-in-depth against direct
-// access that bypasses the trust gateway.
+// It has no scope or grant logic. It reads five gateway-injected headers and runs
+// the tool. If a header is absent or X-HLF-Verified is not "true", it refuses with
+// 403 and logs a security warning, as defense in depth against direct access that
+// bypasses the trust gateway. Transport authentication is the mTLS CN pin below.
 //
 // The trust gateway (running on :9090) runs the 5-check pipeline (mTLS, DPoP, JWT,
 // HLF, OPA) before proxying to this server.
@@ -72,7 +72,7 @@ func listenAddr() string {
 }
 
 // allowedClientCN is the certificate CN permitted to connect. Verifying the chain
-// alone would admit ANY identity the Fabric CA ever issued — including every agent
+// alone would admit ANY identity the Fabric CA ever issued, including every agent
 // certificate. The gateway is the only principal that should reach this server, so
 // the CN is pinned as well. Set MCP_ALLOWED_CLIENT_CN to override.
 func allowedClientCN() string {
@@ -224,7 +224,7 @@ func executeTool(toolName string) http.HandlerFunc {
 
 		depth, err := strconv.Atoi(depthStr)
 		if err != nil {
-			// Non-numeric depth — treat as invalid gateway header (defense-in-depth).
+			// Non-numeric depth: treat as invalid gateway header (defense-in-depth).
 			slog.Warn("SECURITY WARNING: direct access to MCP demo server bypassing trust gateway — this is not a supported or secure path",
 				"reason", "X-Delegation-Depth is not a valid integer",
 				"depth_value", depthStr,
@@ -278,10 +278,10 @@ func main() {
 
 	mux := http.NewServeMux()
 
-	// Single neutral verification-sink endpoint — see the package doc comment.
+	// Single neutral verification-sink endpoint; see the package doc comment.
 	mux.HandleFunc("POST /example_tool", executeTool("example_tool"))
 
-	// Liveness probe — no auth required.
+	// Liveness probe. No header checks; with TLS on, the client-cert CN pin still applies.
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

@@ -4,10 +4,10 @@
 // Fabric Keycloak authorization server, implementing RFC 9449 proof
 // construction and DPoP-bound token acquisition.
 //
-// This file holds helpers only — it defines no tests of its own. Its exported
-// surface (buildDPoPProof, requestDPoPToken, introspectToken, jwkThumbprint,
-// decodeJWTPayload) is consumed by e2e_gateway_test.go, which is what
-// `make e2e` runs.
+// This file holds helpers only; it defines no tests of its own, so running
+// `go test -tags oauth_test` executes nothing. e2e_gateway_test.go (what
+// `make e2e` runs) uses buildDPoPProof and requestDPoPToken; the other helpers
+// (introspectToken, jwkThumbprint, decodeJWTPayload) are available for manual checks.
 //
 // The build tag is retained so the helpers compile under both `oauth_test` and
 // `e2e`; e2e_gateway_test.go carries the `e2e` tag.

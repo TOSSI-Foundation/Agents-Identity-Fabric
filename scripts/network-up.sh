@@ -51,7 +51,8 @@ if ! command -v configtxgen &>/dev/null; then
 fi
 
 ##############################################################################
-# 2. Clean slate for organizations dir (re-entrant)
+# 2. Clean slate for organizations dir (removes generated crypto from a previous
+#    run; it does not make this script safe to run against a live network)
 ##############################################################################
 echo "[INFO] Preparing organizations directory..."
 mkdir -p "${NETWORK_DIR}/system-genesis-block"
@@ -117,6 +118,20 @@ wait_for_ca_tls() {
 
 ##############################################################################
 # 4. Enroll identities — SecurityOrg
+#
+# Sections 4 to 6 repeat the same steps for each organization: enroll the CA's
+# bootstrap admin, write the NodeOUs config, register and enroll peer0 (MSP and
+# TLS) and the organization admin. Section 7 enrolls the orderer from the
+# SecurityOrg CA. To add an organization, copy one section with its own domain,
+# MSP name and CA port, then add its anchor-peer transaction to section 8.
+#
+# Development credentials, all fixed in this script:
+#   - admin:adminpw is each CA's bootstrap admin. It must match `-b admin:adminpw`
+#     in network/docker-compose-ca.yml (and CA_ADMIN_SECRET in docker-compose.yml
+#     for the SecurityOrg CA). A CA reads that password only when it first creates
+#     its database, so change both before the first bring-up.
+#   - peer0pw, <org>adminpw, ordererpw and ordereradminpw are one-time enrollment
+#     secrets used only below. Change them here for a shared environment.
 ##############################################################################
 echo "[INFO] ===== SecurityOrg ====="
 

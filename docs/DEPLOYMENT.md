@@ -1,131 +1,76 @@
-# Deployment Guide — Putting Your Own Agents and Tools Behind the Trust Gateway
+# Deployment Guide: Putting Your Own Agents and Tools Behind the Trust Gateway
 
-This is the one walkthrough for getting your own AI agents and your own tool
-server(s) behind the Agent Identity Fabric gateway — whether you're starting
-from nothing, or you already have a multi-agent system and just want this
-gateway in front of it. Every command below is the `aif` CLI, not raw `make`
-or `docker compose` — those still exist underneath (see `Makefile` if you
-ever need to see exactly what a command wraps), but nothing here requires
-knowing that.
+This walkthrough puts your own AI agents and your own tool servers behind the Agent Identity Fabric gateway, whether you start from nothing or already have a multi-agent system. The commands use the `aif` CLI, which wraps `make` targets and a few file edits; [cmd/aif/README.md](../cmd/aif/README.md) lists what each command runs.
 
-Confirmed end to end, twice, against two independent real systems outside
-this repo: a plain HTTP tool server with parameter-ceiling and revocation
-tests, and a full 8-agent multi-agent system (delegation chains, an LLM
-picking tools, mutating calls gated on human approval) — every gotcha
-documented below was hit for real, not anticipated.
-
-For what the project *is*, see `README.md`. For the full field-by-field
-manifest and policy reference, see `docs/AGENT_MANIFEST.md` — this doc
-sequences the steps and flags the sharp edges; that one is the depth
-reference this one keeps pointing at. For the enforced limits on those two
-files — what's required, what defaults to what, and what you cannot
-exceed — see [`docs/AUTHORING_RULES.md`](AUTHORING_RULES.md).
+For a first run of the bundled stack, use [QUICKSTART.md](QUICKSTART.md). For the manifest and policy reference, see [agents/README.md](../agents/README.md), [policy/README.md](../policy/README.md) and [AGENT_MANIFEST.md](AGENT_MANIFEST.md). For the enforced limits on manifests and policy (required fields, defaults, maximums), see [AUTHORING_RULES.md](AUTHORING_RULES.md).
 
 ---
 
 ## 0. One-time setup
 
+Install the prerequisites that `aif setup` does not handle first: `make`, Go 1.26 or newer on `PATH`, `sudo`, `openssl`, Docker with your user in the `docker` group (`sudo usermod -aG docker $USER`, then a new login session), Python 3.10 or newer with `venv`, and PyYAML for `aif validate`. The full list and the reasons are in [QUICKSTART.md](QUICKSTART.md#prerequisites). On macOS you also need bash 4 or newer and GNU coreutils first on `PATH`.
+
+Then build the CLI and run the setup:
+
 ```bash
-make aif-build   # builds cmd/aif and symlinks it onto PATH (uses sudo)
+make aif-build   # builds cmd/aif and links it to /usr/local/bin/aif (uses sudo)
 aif setup
 ```
 
-`make aif-build` is the one raw `make` step there is no way around: `aif` is a
-Go program in `cmd/aif`, and this is what compiles it and puts it on your
-PATH. `aif setup` then installs the Fabric tooling and generates the stack's
-own secrets. Run both once per machine. Everything below assumes it has already succeeded.
+`make aif-build` is the one raw `make` step: it compiles `cmd/aif` and puts it on your `PATH`. `aif setup` runs `make setup`, which installs or checks Docker, Docker Compose, Go, git, curl, jq, OPA and the Fabric binaries, then walks through the stack's secrets. Run both once per machine.
 
-**What you'll see:** `~/fabric-tools/bin` populated with the Fabric CLI
-tools, and two new gitignored files — `oauth/.env` (Keycloak admin + demo
-client secrets) and `identity-service/.env` (wallet passphrase). A third,
-`gateway/.env`, doesn't exist yet — `aif up` populates that one itself,
-later, once Keycloak is actually running.
+What you will see: `~/fabric-tools/bin` holds the Fabric binaries, and two new gitignored files exist, `oauth/.env` (Keycloak admin credentials, plus four client secret placeholders that nothing reads) and `identity-service/.env` (wallet passphrase). A third, `gateway/.env`, is written by `aif up` once Keycloak is running.
 
 ---
 
 ## Already have agents, a tool server, or a policy file? Start here.
 
-If you're integrating an *existing* system rather than writing one from
-scratch, the six steps below are the same ideas, translating your files
-instead of writing new ones:
+If you integrate an existing system, the steps below are the same, but you translate your files instead of writing new ones:
 
 | You already have | Becomes |
 |---|---|
-| Agent definitions (name, permissions, who owns each) | Copy into `agents/*.yaml` — if your fields are already named `name`/`scope`/`tools`/`owner`/`max_delegation_depth`, no translation needed |
-| Numeric parameter rules (a min and/or max per parameter) | `python3 scripts/policy_rules_to_rego.py <your-file>.yaml` prints the matching `_param_limits` block — see "Writing policy constraints" below |
-| All your tools behind one backend | One `.env` line: `DOWNSTREAM_URL=http://<host>:<port>` |
-| Different tools on different backends/ports | `aif tool <routes-file>.yaml` — bulk-registers a file shaped like `cmd/provision-agents/tool-endpoints.yaml` (`tools: {<name>: {url: ...}}`) |
-| A real MCP server instead of a plain HTTP tool | `aif tool add <name> --mcp-command "<the command that starts it>"`, or `mcp_command:` in the same bulk file |
-| A supervisor agent that should only delegate to specific specialists | `_delegate_allowlist` in `policy/gateway.rego` — see "Writing policy constraints" below |
-| Agent code that calls your own gateway/auth layer directly | One call site swaps to the AIF SDK (Python or TypeScript) — see "Connect an agent" below |
-| A broad, many-permission agent (a supervisor holding 15+ scopes is a realistic case) | Usually nothing — but see the scope-length note under "Known gotchas" before you provision it |
+| Agent definitions (name, permissions, owner) | One `agents/<name>.yaml` each; if your fields are already named `name`, `scope`, `tools`, `owner`, `max_delegation_depth`, no translation is needed |
+| Numeric parameter rules (a min and/or max per parameter) | `python3 scripts/policy_rules_to_rego.py <your-file>.yaml` prints the matching `_param_limits` block; see [step 4](#4-writing-policy-constraints-optional) |
+| All your tools behind one backend | One line in the root `.env`: `DOWNSTREAM_URL=<scheme>://<host>:<port>` |
+| Different tools on different backends or ports | `aif tool <routes-file>.yaml` registers a file shaped like `cmd/provision-agents/tool-endpoints.yaml` (`tools: {<name>: {url: ...}}`), plus `TOOL_ROUTES_PATH` in the root `.env`; see [step 2](#2-route-tools-to-their-backends) |
+| A real MCP server instead of an HTTP tool | `aif tool add <name> --mcp-command "<the command that starts it>"`, or `mcp_command:` in the same routes file |
+| A supervisor agent that may only act for specific delegators | `_delegate_allowlist` in `policy/gateway.rego`; see step 4 |
+| Agent code that calls your own gateway or auth layer | One call site switches to the AIF SDK (Python or TypeScript); see [step 7](#7-connect-an-agent) |
+| An agent holding many scopes | Usually nothing, but see the scope-length note under [Known gotchas](#known-gotchas) |
 
-**What "policy files" actually means here, concretely: usually no new
-file at all.** The two things an existing system's rules become —
-`_param_limits` (numeric bounds) and `_delegate_allowlist` (who may
-delegate to whom) — are entries you add to two maps that already exist
-in `policy/gateway.rego` — `_delegate_allowlist` empty, `_param_limits`
-carrying two worked entries as examples of the shape. You are not authoring Rego from scratch
-for the common case; you're pasting a block into a map. A genuinely new
-`.rego` file is only needed for a constraint neither map can express (a
-non-numeric check, a comparison between two parameters) — rare, and
-covered on its own under "Writing policy constraints" below.
+"Policy files" usually means no new file. The two things an existing system's rules become, `_param_limits` (numeric bounds) and `_delegate_allowlist` (which callers a delegator may act through), are entries in two maps that already exist in `policy/gateway.rego`. `_delegate_allowlist` ships empty and `_param_limits` ships with two example entries. A rule neither map can express (a non-numeric check, a comparison between two parameters) needs a new rule in the same file; see [Anything beyond a numeric range or a delegator](#anything-beyond-a-numeric-range-or-a-delegator).
 
-Read "Why the order matters" next, then jump straight to whichever step
-applies; everything from step 1 onward still describes the mechanism, not a
-second pass to redo.
+Read [Why the order matters](#why-the-order-matters) next, then go to whichever step applies.
 
 ---
 
 ## Why the order matters
 
-Every step that's a plain file write, or an independent process, can happen
-**before** `aif up` ever runs — writing a manifest, registering tool
-routes, editing `.env`, pasting a policy block, starting your own tool
-server or MCP container. None of that talks to Keycloak, Fabric, or the
-gateway. Only two things genuinely need the stack already live:
-**provisioning** (issues a real Fabric CA cert + Keycloak client) and
-**anything that needs the Fabric CA's own certificate** (a tool server
-verifying client certs against it).
+Every step that is a file write or an independent process can happen before `aif up` runs: writing a manifest, registering tool routes, editing the root `.env`, pasting a policy block, starting your own tool server. None of that talks to Keycloak, Fabric or the gateway. Two things need the stack running: provisioning (it issues a Fabric CA certificate and creates a Keycloak client) and anything that needs the Fabric CA certificate, which exists only after the network is up (for example a tool server that verifies the gateway's client certificate against it).
 
-Getting this backwards is the single most common source of friction, and
-it's silent: `docker compose up -d` does **not** reload a bind-mounted
-file's content on its own — the gateway reads `policy/gateway.rego`,
-`tool-endpoints.yaml`, and its own TLS cert exactly once, at process start.
-Edit any of those after `aif up` has already run, and the gateway keeps
-using what it read the first time until it's told to re-read:
+The gateway reads `policy/gateway.rego`, the routes file and its TLS files once, at process start, and its environment when the container is created. A change made after `aif up` has no effect until you apply it:
+
+| You changed | Apply with |
+|---|---|
+| `policy/gateway.rego`, the content of `tool-endpoints.yaml`, certificates or keys | `docker compose restart gateway` |
+| A value in the root `.env` (`DOWNSTREAM_URL`, `TOOL_ROUTES_PATH`, `HLF_CACHE_TTL` and the others in [The root `.env` file](#the-root-env-file)) | `docker compose up -d gateway` (a restart keeps the old value) |
+
+So do every file-only step first, bring the stack up once, and provision afterwards:
 
 ```bash
-docker compose restart gateway
-```
-
-So: do every file-only step first, bring the stack up **once**, and
-provision after.
-
-```bash
-# 1. file-only -- none of this needs aif up to have run
+# 1. file-only: none of this needs aif up to have run
 cp <your-agent-files>*.yaml agents/
 echo "DOWNSTREAM_URL=http://host.docker.internal:<port>" >> .env
-# paste _param_limits / _delegate_allowlist into policy/gateway.rego, if you need them
+# paste _param_limits / _delegate_allowlist entries into policy/gateway.rego, if you need them
 
-# 2. bring the stack up -- exactly once, against config that's already correct
+# 2. bring the stack up once, against config that is already correct
 aif up
 
-# 3. only now -- provisioning needs identity-service/Keycloak live
+# 3. only now: provisioning needs identity-service and Keycloak running
 aif agent <your-agent-files>*.yaml --yes
 ```
 
-One exception worth knowing about, separate from this ordering issue:
-values sourced from `.env` (like `DOWNSTREAM_URL`) are baked into a
-container **at creation**, not re-read on a plain `restart` either. If you
-change one after `aif up` has already run, `docker compose up -d <service>`
-(not `restart`) is what forces it to recreate the container with the new
-value.
-
-If containers are running from a previous session with drifted state and a
-plain `aif up` doesn't get you to a clean stack, `aif down && aif up`
-resolves it — that's container drift, unrelated to this ordering issue, and
-can happen independently of doing everything else right.
+`aif up` is not re-runnable on a running stack: it recreates the Fabric network material under the running CAs and fails. If you need to start over, run `aif down && aif up`. That discards the ledger, so provision your agents again.
 
 ---
 
@@ -133,90 +78,64 @@ can happen independently of doing everything else right.
 
 Any HTTP server, in any language, that:
 
-- Exposes one route per tool/action (e.g. `POST /my_tool`).
-- Reads five headers the gateway injects on every request it approves —
-  `X-Human-Sub`, `X-Agent-DID`, `X-Agent-Scope`, `X-Delegation-Depth`,
-  `X-HLF-Verified` — and refuses (403) if any are missing or
-  `X-HLF-Verified` isn't exactly `"true"`. This is defense-in-depth: even if
-  something bypassed the gateway, your server still refuses it.
-- Does **not** need to enforce scope or parameter limits itself — that's
-  the gateway/OPA's job, done before your server is ever reached.
+- Exposes one route per tool, one path segment each, for example `POST /my_tool`. The gateway derives the action name from the method and the path (see [step 3](#3-write-your-agent-manifests)) and refuses a path with `-` or a second `/`.
+- Reads the five headers the gateway sets on every request it forwards (`X-Human-Sub`, `X-Agent-DID`, `X-Agent-Scope`, `X-Delegation-Depth`, `X-HLF-Verified`) and refuses with 403 if one is missing or `X-HLF-Verified` is not exactly `true`. This is defense in depth in case something reaches the server without passing the gateway.
+- Does not need to enforce scope or parameter limits itself; the gateway and its OPA policy do that before the server is reached.
 
-Full contract, any language: `docs/TOOL_SERVER_SPEC.md`. `mcp-demo/main.go`'s
-`checkGatewayHeaders` is the reference implementation of the check itself.
+Full contract: [TOOL_SERVER_SPEC.md](TOOL_SERVER_SPEC.md). `checkGatewayHeaders` in `mcp-demo/main.go` is the reference implementation of the header check; see [mcp-demo/README.md](../mcp-demo/README.md).
 
-**Plain HTTP by default; mTLS is one command away, not a rewrite.**
-`scripts/gen-server-cert.sh` generates a self-signed cert for your server:
+A plain-HTTP tool server works, but it gives up the gateway-to-tool mutual TLS that stops other hosts from calling it directly. To add TLS, `scripts/gen-server-cert.sh` generates a self-signed certificate for your server:
 
 ```bash
-bash scripts/gen-server-cert.sh my-server /path/to/tls-out <your-reachable-ip>
+bash scripts/gen-server-cert.sh my-server /path/to/tls-out <your-reachable-ip-or-host>
 ```
 
-`<your-reachable-ip>` matters: the gateway's TLS client checks that address
-against the cert, so omitting it (or using the wrong one) fails the
-handshake with a 502 at the gateway — the one step people get wrong on the
-first try.
+The extra argument matters: the certificate's SAN must contain the host the gateway uses in `DOWNSTREAM_URL` (or in the route URL). A mismatch fails the TLS handshake, and every allowed call returns 502 with an empty body. To also require the gateway's client certificate on your server (as `mcp-demo` does), follow [MTLS_SETUP.md](MTLS_SETUP.md#using-your-own-mcp-server).
 
 ### Already have a real MCP server instead of writing a tool endpoint?
 
-A real MCP server (built with the official `mcp` SDK, speaking
-JSON-RPC/stdio) doesn't understand this gateway's header contract. Put
-`aif_client.mcp_adapter` in front of it instead of writing a translation
-layer yourself — it satisfies the same header contract as any other tool
-server, and internally spawns and talks to your real MCP server over stdio:
+A real MCP server (built with the official `mcp` SDK, speaking JSON-RPC over stdio) does not read this gateway's headers. Put the MCP adapter in front of it:
 
 ```bash
 aif tool add <tool_name> --mcp-command "<the command that starts your MCP server>"
 ```
 
-This runs the adapter in the background for you (see `aif tool stop <name>`
-to stop it). Everything from step 2 onward is identical — the adapter is
-just another thing behind a registered route; the gateway never knows the
-difference between it and a plain HTTP tool server.
+This starts `aif_client.mcp_adapter` in the background (`aif tool stop <tool_name>` stops it) and routes the tool to it. The adapter checks the same five headers and forwards the call to your MCP server over stdio. It needs `python3` with the Python SDK installed on `PATH` (activate the SDK's virtual environment first).
+
+> [!WARNING]
+> `aif tool add --mcp-command` starts the adapter on `0.0.0.0` over plain HTTP with no authentication, and registers the route with the host's LAN address. Anyone who can reach that port can call your MCP server. Use it only on a trusted network, or run the adapter yourself with TLS; see [cmd/aif/README.md](../cmd/aif/README.md#security-notes) and [sdk/python/README.md](../sdk/python/README.md#mcp-adapter-tool-side).
+
+Everything from step 2 onward is the same: the adapter is one more backend behind a route.
 
 ---
 
 ## 2. Route tools to their backend(s)
 
-**All your tools behind one backend?** One `.env` line, nothing else:
+**All your tools behind one backend?** One line in the root `.env`:
 
 ```bash
 echo "DOWNSTREAM_URL=http://host.docker.internal:<port>" >> .env
 ```
 
-**Not `localhost`.** The gateway runs inside its own Docker container; your
-tool server almost certainly does not (or runs in a *different* container).
-`localhost` inside the gateway's container is that container's own
-loopback — nothing you're running is reachable there. Pick by where your
-tool server actually runs:
+Not `localhost`. The gateway runs in its own container, so `localhost` there is the container's own loopback. Pick by where your tool server runs:
 
-| Your tool server runs… | `DOWNSTREAM_URL` |
+| Your tool server runs | `DOWNSTREAM_URL` |
 |---|---|
-| directly on the docker host | `http://host.docker.internal:<port>` |
-| in a container on `app_net` | `http://<service-name>:<port>` |
+| directly on the Docker host | `http://host.docker.internal:<port>` |
+| in a container on the `app_net` network | `http://<service-name>:<port>` |
 | on another machine | `http://<that-host>:<port>` |
 
-`host.docker.internal` resolves to the docker host from inside the gateway
-(the gateway service carries `extra_hosts: "host.docker.internal:host-gateway"`
-in `docker-compose.yml`, which is what makes this work on Linux). Prefer it
-over your host's LAN IP — an IP hardcoded into `.env` goes stale on a DHCP
-renewal, a wifi change, or moving the stack to another box, and the failure
-looks identical to the tool server being down.
+Use `https://` instead of `http://` when the server has TLS. `host.docker.internal` resolves to the Docker host from inside the gateway because the gateway service has `extra_hosts: "host.docker.internal:host-gateway"` in `docker-compose.yml`. Prefer it over the host's LAN IP, which changes with DHCP or a network move.
 
-Symptom if this is wrong: every call 502s with an **empty** body, and
-`docker logs <gateway-container>` shows something like `dial tcp
-[::1]:<port>: connect: connection refused`. This is the single most common
-setup mistake — check the gateway's own logs first if every call fails
-identically regardless of which tool or agent it's for.
+If this is wrong, every allowed call returns 502 with an empty body, and `docker compose logs gateway` shows `http: proxy error` (for example `connect: connection refused`). Check the gateway log first when every call fails the same way regardless of tool or agent.
 
-**Different tools need different backends?**
+**Different tools on different backends?**
 
 ```bash
 aif tool add <tool_name> --url <backend-base-url>
 ```
 
-or, for several at once, a file shaped like `cmd/provision-agents/
-tool-endpoints.yaml` itself:
+or, for several at once, a file shaped like `cmd/provision-agents/tool-endpoints.yaml`:
 
 ```yaml
 tools:
@@ -228,17 +147,18 @@ tools:
 aif tool <routes-file>.yaml
 ```
 
-Turning per-tool routing on is **fail-closed and global** the moment it's
-used: every action any agent might request needs an entry once
-`tool-endpoints.yaml` is non-empty, not just the ones you just added — a
-granted tool with no route gets a 502, never a silent fall-through to
-`DOWNSTREAM_URL`. Leave the file empty (the default) and this doesn't apply
-at all — a fresh checkout always starts single-backend.
+These commands only write `cmd/provision-agents/tool-endpoints.yaml` (mounted in the gateway as `/app/tool-routes.yaml`). Routing is active only when `TOOL_ROUTES_PATH` is set as well, so turn it on once:
 
-With mTLS between the gateway and your server, `DOWNSTREAM_CA` must be a
-path the gateway *container* can read, not your host — nothing outside
-this repo is mounted in by default. Copy the cert into an already-mounted
-dir instead of adding a new bind mount, e.g. `gateway/tls/downstream-ca.crt`.
+```bash
+echo "TOOL_ROUTES_PATH=/app/tool-routes.yaml" >> .env
+docker compose up -d gateway
+```
+
+Before `aif up`, the `.env` line is enough. Later edits to the routes file need only `docker compose restart gateway`.
+
+Once routing is active, it is fail-closed and global: every action any agent is granted needs a route, not only the ones you just added. A granted action without a route gets a 502 and is never sent to `DOWNSTREAM_URL`. Route keys are derived action names, so `GET /tool_a` needs a route named `read_tool_a`. With `TOOL_ROUTES_PATH` unset (the default), the file is ignored and everything goes to `DOWNSTREAM_URL`. Details: [gateway/README.md](../gateway/README.md#forwarding).
+
+With TLS to your server, `DOWNSTREAM_CA` must be a path the gateway container can read. Nothing outside the repository is mounted by default, so copy the CA file into an already mounted directory, for example `mcp-demo/tls/` (seen as `/app/mcp-ca/` in the gateway), and set `DOWNSTREAM_CA=/app/mcp-ca/<file>`. See [gateway/README.md](../gateway/README.md#downstream-url-and-tls-material).
 
 ---
 
@@ -257,37 +177,36 @@ max_delegation_depth: 1
 delegation_expires_hours: 720
 ```
 
-Scope/tool names here must exactly match your tool server's route names
-(step 1) and your policy (step 4 below) — that's the only place names have
-to line up; nothing else in the framework needs to know a tool exists.
+`scope` decides access. Each entry is a gateway action name, derived from the request your agent sends:
 
-**One scope per real capability, not one scope per backend.** If a single
-scope stands in for "everything this backend can do," granting it grants
-all of it at once — there's no way to authorize read without also
-authorizing write. Full reasoning: `docs/AGENT_MANIFEST.md`'s "Choosing
-scope granularity."
+| Request | Action name |
+|---|---|
+| `POST`, `PUT` or `PATCH /my_tool` | `my_tool` |
+| `GET` or `HEAD /my_tool` | `read_my_tool` |
+| `DELETE /my_tool` | `delete_my_tool` |
+| any other method, for example `OPTIONS /my_tool` | `options_my_tool` |
 
-Or skip the file entirely and let the CLI write it:
+The path must be one segment of letters, digits, `_` and `.`. Scope entries must match these derived names, and so must route keys (step 2) and `_param_limits` keys (step 4). `tools` does not grant anything; `aif validate` uses it to check that each tool has a route. When omitted, `max_delegation_depth` defaults to 1 and `delegation_expires_hours` to 24. Field reference: [agents/README.md](../agents/README.md).
+
+**One scope per real capability, not one scope per backend.** If one scope stands for "everything this backend can do", granting it grants all of it, and there is no way to allow reads without also allowing writes. Reasoning: "Choosing scope granularity" in [AGENT_MANIFEST.md](AGENT_MANIFEST.md).
+
+Or let the CLI write the file:
 
 ```bash
 aif agent add my-agent --tools my_tool,other_tool --owner you@example.com
 ```
 
+`aif agent add` sets both `scope` and `tools` to the tool list, writes `delegation_expires_hours: 720`, and then runs provisioning, so run it after `aif up`.
+
 ---
 
 ## 4. Writing policy constraints (optional)
 
-If a scope grant alone is enough ("may this agent call `my_tool`"), skip
-this step entirely — default-deny plus the manifest's scope list already
-covers it, zero Rego required.
+If a scope grant alone is enough ("may this agent call `my_tool`"), skip this step. The policy denies by default and allows an action only when both the token scope and the ledger scope contain it.
 
-### Constraining a parameter's value — `_param_limits`
+### Constraining a parameter's value: `_param_limits`
 
-"May set a value, but not above 10" needs one entry in an existing map,
-`policy/gateway.rego`'s `_param_limits` (ships with two worked entries,
-`k8s.get_pod_logs.tailLines` 1–2000 and `scale_service.replicas` 1–8 — an
-action absent from the map has no parameter constraint, so neither affects
-your own actions):
+"May set a value, but not above 10" needs one entry in the existing `_param_limits` map in `policy/gateway.rego`. It ships with two example entries, `k8s.get_pod_logs` (`tailLines` 1 to 2000) and `scale_service` (`replicas` 1 to 8); an action absent from the map has no parameter constraint, so they do not affect your own actions.
 
 ```rego
 _param_limits := {
@@ -295,40 +214,26 @@ _param_limits := {
 }
 ```
 
-Either `min` or `max` alone is enough when only one side needs
-constraining. An action absent from the map has no parameter constraint. A
-parameter that's absent, non-numeric, or outside its bound **denies** —
-fail-closed by design, not a bug to work around by making the bound looser.
+Either `min` or `max` alone is enough when only one side needs a bound. For a listed action, a listed parameter that is missing, not a JSON number, or outside its bound is denied. That is intended fail-closed behavior. Parameters are top-level keys of the JSON body. Keep the map in `policy/gateway.rego` and define it only once: a second definition with a different value in another `.rego` file makes every request fail. Semantics and recipes: [policy/README.md](../policy/README.md#_param_limits).
 
-**Converting an existing numeric-rules file:** if you already have
-something shaped like `{permission, params: {name: {type, min, max,
-required}}}` (a common shape for systems that had their own policy layer
-before this gateway), don't hand-translate it:
+**Converting an existing numeric-rules file.** If you already have a YAML file with a top-level `rules:` list, don't translate it by hand:
+
+```yaml
+rules:
+  - permission: my_tool
+    params:
+      my_param: {type: int, min: 0, max: 10, required: true}
+```
 
 ```bash
 python3 scripts/policy_rules_to_rego.py <your-file>.yaml
 ```
 
-Prints the matching `_param_limits` block — it does **not** write to
-`policy/gateway.rego` directly, that file is security-critical and
-hand-reviewed the same as any other change. Paste the printed block in
-yourself. One real gotcha the script handles for you: a param marked
-`required: false` in your source is automatically **excluded** from the
-printed block, not included — `_param_limits` has no concept of "bounded
-but optional," so bounding an optional parameter would incorrectly deny
-every legitimate call that omits it. Your backend stays the enforcement
-point for that one parameter, same as it already is for everything as
-defense-in-depth. The script prints a warning explaining exactly which
-parameters it dropped and why.
+It prints a complete `_param_limits` block and does not write to `policy/gateway.rego`; review it and paste it in yourself. The printed block replaces the whole map, so copy over any existing entries you want to keep. A parameter marked `required: false` is left out, with a warning on standard error, because a bounded parameter must always be present; your backend stays the enforcement point for that parameter. Behavior details: [scripts/README.md](../scripts/README.md#policy_rules_to_regopy).
 
-### Restricting which agents a supervisor may delegate to — `_delegate_allowlist`
+### Restricting which agents a supervisor may delegate to: `_delegate_allowlist`
 
-A supervisor-style agent can claim it's acting on behalf of another named
-agent (`X-Delegated-By`, set by the caller — neither SDK adds it
-automatically, so pass it explicitly, e.g.
-`agent.call(tool, body, headers={"X-Delegated-By": "<parent>"})`). `_delegate_allowlist` maps a
-delegating agent's name to the names it may delegate to (ships empty — same
-framework-file reasoning as `_param_limits`):
+A caller can state that it acts on behalf of another agent with the `X-Delegated-By` header. Neither SDK adds it, so pass it explicitly, for example `agent.call(tool, body, headers={"X-Delegated-By": "<parent>"})`. `_delegate_allowlist` maps a delegator's name to the agent names allowed to act for it. It ships empty:
 
 ```rego
 _delegate_allowlist := {
@@ -336,44 +241,23 @@ _delegate_allowlist := {
 }
 ```
 
-A request that never sends `X-Delegated-By` is completely unaffected,
-regardless of what's in this map — it only ever adds a restriction, never a
-grant. This is independent of `max_delegation_depth` (how deep a chain may
-go); this governs *to whom*, not how many hops.
+A request without `X-Delegated-By` is not affected. A request with it is allowed only if the calling agent is listed under the named delegator, so with the shipped empty map every request carrying the header is refused with 403. The check compares names only; it does not consult the ledger delegation edges. It is independent of `max_delegation_depth`, which limits how deep a chain may go. Details: [policy/README.md](../policy/README.md#_delegate_allowlist).
 
-### Anything beyond a numeric range or a delegation target
+### Anything beyond a numeric range or a delegator
 
-A non-numeric check, a comparison between two parameters, a condition
-spanning more than one field — none of that fits `_param_limits`. It needs
-its own Rego file (any filename, `package gateway`, same as
-`gateway.rego`), plus **one line** added to `gateway.rego`'s existing
-`allow if {...}` block referencing your rule by name. This one line is
-unavoidable: OPA only lets a second file in the same package add
-*alternative* ways to satisfy an existing rule (an OR across `if` bodies),
-never a restriction a rule doesn't already reference.
+A non-numeric check, a comparison between two parameters, or a condition spanning several fields does not fit `_param_limits`. Write it as a new rule in `policy/gateway.rego` and add the rule's name as one more line in the existing `allow` body. A rule that `allow` does not name is never consulted. The gateway would also load a rule from a separate `.rego` file, but the gateway unit tests load only `gateway.rego`, where an `allow` body that names a rule defined elsewhere fails to compile, so keep new rules in `gateway.rego`.
 
-**Default your rule to `false`, never `true`.** `default my_rule := true`
-("no opinion means allow") is a silent fail-open — every input that
-doesn't match one of your `if` branches, including the one that's supposed
-to be denied, falls through to `true` and is allowed anyway. Write `if`
-bodies only for the cases that should be *allowed*, same shape every other
-rule in `gateway.rego` already uses. Full worked example and the live bug
-this exact mistake caused: `docs/AGENT_MANIFEST.md`'s "Writing a policy for
-a new scope."
+**Default your rule to `false`, never `true`.** `default my_rule := true` is fail-open: every input that matches none of your `if` bodies, including the one that should be denied, is allowed. Write `if` bodies only for the cases that should be allowed, the same shape as every other rule in `gateway.rego`. Worked example: [policy/README.md](../policy/README.md#add-a-new-rule).
 
 ### The restart requirement
 
-The gateway compiles `policy/gateway.rego` once at process start and reuses
-that compiled query for every request after — no file watch, no reload
-endpoint. If you're editing policy *after* `aif up` has already run:
+The gateway loads and compiles the policy once at process start; there is no file watch and no reload endpoint. If you edit policy after `aif up`:
 
 ```bash
 docker compose restart gateway
 ```
 
-If you got the ordering right (see "Why the order matters" above) and
-pasted your policy in before `aif up`'s first run, you don't need this at
-all.
+If the policy no longer compiles, the gateway exits at startup; read `docker compose logs gateway`. If you pasted your policy before the first `aif up`, you don't need a restart.
 
 ---
 
@@ -381,318 +265,162 @@ all.
 
 ```bash
 aif up
-aif doctor    # confirm every component is healthy before provisioning
+aif doctor    # check the main components before provisioning
 ```
 
-Brings up the Fabric network, Keycloak, identity-service, and the gateway —
-pointed at whatever you configured in steps 1–4. Nothing here is specific
-to your tools or agents; this is the same command regardless of what's
-behind the gateway.
+`aif up` runs `make up`: the Fabric network, chaincode and provisioner identity, then Keycloak, identity-service, the gateway and `mcp-demo`, configured by whatever you set in steps 1 to 4. The first run takes several minutes.
 
-**What you'll see:** `docker ps` lists the Fabric peers/orderer/CAs plus
-`keycloak`, `agent-identity-fabric-identity-service-1`,
-`agent-identity-fabric-gateway-1`, `agent-identity-fabric-mcp-demo-1`.
-`gateway/.env` and `gateway/tls/server.crt` now exist (generated on this
-run, if they didn't already). `aif doctor` prints one line per component —
-all green means it's safe to provision next; anything red names exactly
-which piece isn't up yet instead of failing opaquely later.
+What you will see: `docker compose ps` lists `keycloak`, `identity-service`, `gateway` and `mcp-demo`, and `docker ps` also shows the Fabric CAs, orderer and peers. `gateway/.env` and `gateway/tls/server.crt` now exist. `aif doctor` prints one line per check: Keycloak (`http://localhost:9000/health/ready`), identity-service (`/health`), the gateway metrics endpoint (`http://localhost:9091/metrics`), the number of provisioned agents, and each routed backend. It exits 0 even when a check fails, so read the output. It does not check the Fabric containers; `aif status` does.
 
 ---
 
 ## 6. Provision your agents
 
 ```bash
+aif validate    # cross-checks manifests, tool routes and policy (needs PyYAML)
 aif agent agents/my-agent.yaml [agents/other-agent.yaml ...]
-aif validate    # cross-checks manifests <-> tool routing <-> policy
 ```
 
-Name every manifest you expect to exist — this both provisions everything
-present under `agents/*.yaml` and, by naming files explicitly, confirms
-each one you expect is actually there before the run starts. Add
-`--reprovision` to revoke and re-issue an agent whose manifest changed
-after its first provision (e.g. a new scope) — a plain re-run skips any
-agent already active.
+`aif agent` checks that each named file exists under `agents/`, then runs `make provision`, which provisions every manifest in `agents/`, not only the files you name. An agent that is already active with an `agent.env` is skipped. Add `--reprovision` to revoke and re-issue active agents after a manifest change (for example a new scope); this re-issues every active agent in `agents/`, each with a new DID, certificate and key.
 
-Provisioning asks for confirmation before it runs (it issues real
-credentials, and `--reprovision` revokes live ones first). Add `--yes` to
-skip that prompt when there's no one to answer it — CI, a deploy script, a
-hook. Without a TTY and without `--yes` it fails closed rather than
-proceeding unasked.
+Provisioning asks for confirmation before it runs. Add `--yes` to skip the prompt where no one can answer it (CI, a deploy script). Without a terminal and without `--yes`, the prompt reads no answer and provisioning aborts without changing anything.
 
-**What you'll see:** one new directory per manifest,
-`agents/provisioned/<name>/`, each containing `agent.crt` (public cert),
-`agent.key` (private key, 0600 — never logged, returned exactly once),
-`agent.env` (the credential bundle `AIFAgent.from_env(...)` reads), and
-`agent.json` (non-secret metadata: agent id, DID, scope, provisioned-at).
-The whole `agents/provisioned/` tree is gitignored. The terminal output
-itself ends with a printed "Connect:" snippet per agent — the exact
-`AIFAgent.from_env(...)` line for that specific agent, ready to paste.
+What you will see: one directory per manifest, `agents/provisioned/<name>/`, with `agent.crt` (certificate), `agent.key` (private key, mode 0600), `agent.env` (the settings `AIFAgent.from_env(...)` reads, including the Keycloak client secret) and `agent.json` (non-secret metadata such as `agent_id`, `did`, `scope`, `owner` and `provisioned_at`). `agents/provisioned/` is gitignored. The provisioner output includes a "Connect:" snippet per agent with the `AIFAgent.from_env(...)`, local proxy and MCP bridge commands for that agent. Bundle reference: [agents/README.md](../agents/README.md#the-output-bundle).
 
-`aif validate` catches a missing route, a policy rule referencing an action
-no manifest grants, or an unreachable backend now, as a clear message —
-instead of as an unexplained 403/502 during a real run.
+`aif validate` reports, before a live run:
+
+- a manifest `tools` entry without a route, when the routes file is not empty (failure),
+- a routed backend that does not accept a TCP connection from the host (warning; container-only host names always warn),
+- a `_param_limits` key that no manifest's `tools` grants (warning).
+
+It does not apply the `read_` and `delete_` method prefixes. Details: [scripts/README.md](../scripts/README.md#validate-agentspy).
 
 ---
 
 ## 7. Connect an agent
 
-**Your own agent code (the common case) — one call site changes, in-process,
-no sidecar.** Wherever your agent currently builds a request and sends it
-to your own gateway/auth layer, that becomes, in whichever of the two
-native SDKs matches your agent's language:
+**Your own agent code (the common case).** Wherever your agent builds a request to your own gateway or auth layer, switch that call site to the SDK for its language. The SDK presents the certificate, gets and refreshes the DPoP-bound token, and signs a DPoP proof for every request.
 
 ```python
-# Python -- sdk/python/
+# Python: sdk/python (install it into a virtual environment first)
 from aif_client import AIFAgent
 
 agent = AIFAgent.from_env(f"agents/provisioned/{name}/agent.env")
-response = agent.request(method, path, body=params)   # your tool's real method + path
+response = agent.request(method, path, body=params)   # your tool's real method and path
 ```
 
 ```typescript
-// TypeScript/Node -- sdk/typescript/
+// TypeScript: sdk/typescript (build it, npm pack, then npm install the tarball in your project)
 import { AIFAgent } from "aif-client";
 
 const agent = AIFAgent.fromEnv(`agents/provisioned/${name}/agent.env`);
-const response = await agent.request(method, path, { body: params });  // your tool's real method + path
+const response = await agent.request(method, path, { body: params });  // your tool's real method and path
 ```
 
-Both are the same shape on purpose: `request(method, path, body)`, not
-`call(tool, body)`, unless your tool names and their actual HTTP paths are
-identical — `call()`/`.call()` always sends `POST /<tool_name>` literally.
-If your own routing config already tracks a method and path per tool (most
-do), read those two fields straight through rather than reconstructing them
-from the tool's name. Neither SDK needs the other installed; pick the one
-matching your runtime.
+Use `request(method, path, ...)` unless your tool names and HTTP paths are identical: `call(tool, body)` always sends `POST /<tool>`. If your routing config already tracks a method and path per tool, pass those through, and remember the gateway derives the action from both (step 3). Install and build steps: [sdk/python/README.md](../sdk/python/README.md) and [sdk/typescript/README.md](../sdk/typescript/README.md).
 
-One `AIFAgent` object per agent identity is enough even when several agents
-run inside the same process (a shared orchestrator, for instance) — each
-carries its own cert/token/gateway URL from its own `agent.env`, entirely
-independent of the others; there's no shared, process-wide state to worry
-about.
+One `AIFAgent` per agent identity is enough even when several agents run in one process; each reads its own certificate, token and gateway URL from its own `agent.env`.
 
-**One thing that looks like it needs fixing and usually doesn't:** if your
-existing system derives an internal permission name from the HTTP method
-and path (`GET` → `read_<path>`, `DELETE` → `delete_<path>`, or similar),
-check whether it already matches `gateway/checker.go`'s `deriveAction`
-before writing a translation layer — the two conventions may already agree.
+If your existing system already derives a permission name from the method and path, compare it with `deriveAction` in `gateway/checker.go` before you write a translation layer; the conventions may already agree.
 
-**Pick one of these two, not both.** If you just wired `AIFAgent` directly
-into your code above, you're done — your app's own process presents mTLS
-and DPoP itself, there's nothing else to start, and nothing below applies
-to you. The proxy sidecar below is the *alternative* to that, for the one
-case where editing the calling code isn't an option at all.
-
-**Can't touch the calling code at all** (a compiled binary, a language with
-no easy TLS/DPoP story, curl, a quick manual test)? Run the local proxy
-sidecar instead — plain HTTP in, fully authenticated request out:
+**Pick one of the SDK and the proxy, not both.** If you wired `AIFAgent` into your code, you are done. The local proxy is the alternative for callers you cannot change (a compiled binary, a language without an SDK, `curl`):
 
 ```bash
 aif connect curl my-agent
-curl -X POST http://127.0.0.1:<port>/my_tool -d '{...}'
+curl -X POST http://127.0.0.1:<port>/my_tool -d '{"my_param": 5}'
 ```
 
-`aif connect node my-agent` is the same sidecar; `curl`/`node` are just the
-label for which snippet gets printed alongside it. `aif connect stop
-my-agent` stops it.
+`aif connect node my-agent` does the same. `aif connect stop my-agent` stops it. The proxy runs `python3 -m aif_client.proxy`, so the `python3` on `PATH` must have the Python SDK installed. It listens on `127.0.0.1` without a proxy token, so any local process can call tools as that agent while it runs.
 
-**What you'll see:** a background process (survives the terminal that
-started it) and two small gitignored files recording it —
-`.aif/my-agent.proxy.json` (pid + port, so a second `aif connect curl
-my-agent` reuses it instead of spawning a duplicate) and
-`.aif/my-agent.proxy.log`. Same shape for `aif tool add <name>
---mcp-command "..."` — that one's state files are named
-`.aif/<tool-name>.mcp-adapter.{json,log}` instead.
+What you will see: a background process and two gitignored files, `.aif/my-agent.proxy.json` (pid and port, so a second `aif connect curl my-agent` reuses the running proxy) and `.aif/my-agent.proxy.log`. `aif tool add <name> --mcp-command "..."` records its adapter the same way, in `.aif/<tool-name>.mcp-adapter.{json,log}`.
 
-**Claude Desktop / Cursor?** `aif connect claude my-agent` (or `cursor`)
-writes the MCP host config for you — restart the host app to pick it up.
+**Claude Desktop or Cursor?** `aif connect claude my-agent` (or `cursor`) prints the MCP bridge command. On macOS it also writes the host app's MCP config; elsewhere it prints the JSON to add yourself. The config uses a relative `agent.env` path and `python3`, so you may need an absolute path and an interpreter that has the SDK installed. See [cmd/aif/README.md](../cmd/aif/README.md#aif-connect) and [PROVIDER_SETUP.md](PROVIDER_SETUP.md).
 
-Watch it happen live in another terminal:
+Watch decisions live in another terminal:
 
 ```bash
-docker logs -f agent-identity-fabric-gateway-1   # which check allowed/denied, and why
+docker compose logs -f gateway   # one decision_record line per request, with failed_check on a deny
 ```
-
-### What's actually in the SDKs
-
-`sdk/python/aif_client/` and `sdk/typescript/src/` mirror each other
-file-for-file, same wire format, same gateway — useful to know if something
-behaves unexpectedly and you need to know which file to actually look at:
-
-| Python | TypeScript | What it does | Reached via |
-|---|---|---|---|
-| `client.py` | `client.ts` | `AIFAgent` itself — mTLS session, `.request()`/`.get()`/`.post()`/`.call()` | `import`/`from ... import AIFAgent`, directly |
-| `config.py` | `config.ts` | Parses and validates `agent.env` | same |
-| `token.py` | `token.ts` | The DPoP-bound OAuth2 token lifecycle against Keycloak — fetch, cache, refresh | same |
-| `dpop.py` | `dpop.ts` | Generates DPoP proof JWTs (RFC 9449), byte-for-byte matched to the gateway's Go verifier | same |
-| `errors.py` | `errors.ts` | The exception hierarchy (`AuthenticationError`, `PermissionDeniedError`, `GatewayError`) — gateway status codes mapped to typed errors with hints | same |
-| `proxy.py` | — | The local sidecar — plain HTTP in, authenticated request out | `aif connect curl \| node <agent>` |
-| `mcp_bridge.py` | — | The stdio bridge for an MCP host | `aif connect claude \| cursor <agent>` |
-| `mcp_adapter.py` | — | Fronts a real MCP server that doesn't speak this gateway's header contract | `aif tool add <name> --mcp-command "..."` |
-
-The `client`/`config`/`token`/`dpop`/`errors` pair is the actual
-crypto/protocol core, duplicated deliberately in exactly two languages (see
-`sdk/typescript/README.md`'s closing section for why a third wasn't built
-reflexively). `proxy.py`, `mcp_bridge.py`, and `mcp_adapter.py` exist only
-in Python — they're cross-language bridges built on top of the Python core,
-so a Node caller that wants the sidecar or the MCP bridge still reaches
-them via `aif connect`/`aif tool add`, same as any other language; only a
-Node caller that wants the crypto **in-process** needs `sdk/typescript/` at
-all.
 
 ---
 
-## Known gotchas (all hit for real, not anticipated)
+## Known gotchas
 
-- **`localhost` inside a container is that container's own loopback**, not
-  your host's. Hits `DOWNSTREAM_URL` (gateway → your tool server, see step
-  2) and, separately, a containerized *consumer* of `agent.env`
-  (`GATEWAY_URL`/`KEYCLOAK_TOKEN_URL`) the same way — if the thing calling
-  the gateway is itself in a container, patch a copy of `agent.env` for
-  that container specifically rather than changing the default: most
-  consumers (the proxy sidecar, direct SDK use, the MCP bridge) run
-  directly on the host, where `localhost` is exactly correct and one
-  network hop shorter. This is a per-consumer decision, not a project-wide
-  default.
-- **`.env`-sourced values are baked into a container at creation, not
-  re-read on `restart`.** A bind-mounted *file* (policy, certs,
-  `tool-endpoints.yaml`) is re-read on `docker compose restart <service>`.
-  An *environment variable* sourced from `.env` needs `docker compose up -d
-  <service>` instead — that's what actually forces recreation with the new
-  value. Restarting when you needed to recreate looks like nothing
-  happened, because nothing did.
-- **The gateway's own TLS cert only covers `localhost`/`127.0.0.1` unless
-  something else needs to verify its identity** — a container, or another
-  machine. `scripts/gen-secrets.sh` auto-detects the host's real IP and
-  adds it to the cert's SAN alongside `localhost` now; this is additive,
-  not a replacement, so it doesn't change anything that already worked.
-- **A scope string has a length ceiling.** `identity-service` caps a
-  manifest's *entire* `scope:` list, space-joined, at 4096 characters
-  (`Role`/`Owner` stay at 256 — single short values, never realistically an
-  issue). This exists purely as input-sanity validation, not because
-  anything downstream needs it — the Fabric ledger state that actually
-  stores these values has no comparable limit. 4096 comfortably fits
-  roughly 150 scopes, which covers a broad, many-tool supervisor agent; if
-  you have more than that, raise the check in
-  `identity-service/service.go` (`len(req.Scope) > 4096`) rather than
-  trimming your scope list to fit — collapsing scopes to dodge this limit
-  is the exact anti-pattern "Choosing scope granularity" (step 3 above)
-  warns against, not a reasonable workaround.
-- **Per-tool routing is fail-closed globally the moment it's turned on.**
-  Register every tool your agents hold, not just the one you're adding
-  right now, or an old tool with no route starts 502ing.
+- **`localhost` inside a container is that container's loopback**, not your host's. This affects `DOWNSTREAM_URL` (step 2) and, separately, a consumer of `agent.env` that runs in a container: `GATEWAY_URL` and `KEYCLOAK_TOKEN_URL` point at `localhost`. Give that container its own copy of `agent.env` with reachable URLs. Consumers on the host (the local proxy, direct SDK use, the MCP bridge) work with the defaults.
+- **Root `.env` values are applied when the container is created.** Change one and run `docker compose up -d gateway`; `docker compose restart gateway` keeps the old value. Mounted files (policy, certificates, the routes file content) are re-read on a restart.
+- **The gateway's TLS certificate names only this host.** `scripts/gen-secrets.sh` creates it with SAN `localhost`, `127.0.0.1` and the first address from `hostname -I`, and never overwrites it. A client that reaches the gateway under another name or address fails certificate verification; regenerate the certificate (see [scripts/README.md](../scripts/README.md#rotate-secrets)).
+- **Scope has a length ceiling.** identity-service rejects a manifest whose `scope` entries, joined with spaces, exceed 4096 characters (`scope must be ≤4096 chars`); `name` and `owner` are limited to 256. The ledger has no such limit. 4096 characters fits roughly 150 scopes. If you need more, raise the check in `CreateAgent` in `identity-service/service.go` rather than collapsing scopes, which is the anti-pattern step 3 warns against.
+- **Per-tool routing is fail-closed and global once active.** Register every action your agents hold, not only the one you are adding, or an existing tool starts returning 502.
+- **The gateway refuses query strings.** Any request with `?...` gets 400, even a GET. Send parameters in a JSON object body.
 
 ---
 
 ## Verify it's actually working
 
-| Call | Expect | Why |
+| Call | Expect | Gateway log |
 |---|---|---|
-| An in-scope tool, no param constraint | 200, reaches your real server | passes all 5 checks |
-| An in-scope tool, parameter over its `_param_limits` bound | 403, gateway log shows `check5_opa_deny` | denied before your server is ever reached |
-| A tool not in the agent's `scope:` | 403, gateway log shows a scope-level denial | never proxied at all |
-| A delegated call from an agent not on the parent's `_delegate_allowlist` | 403 | denied regardless of the child's own valid scope |
+| An in-scope tool, no parameter bound | Your server's response, usually 200 | `pipeline_allow` |
+| An in-scope tool, parameter outside its `_param_limits` bound | 403, your server is not reached | `check5_opa_deny` |
+| A tool not in the agent's `scope` | 403, not proxied | `check5_opa_deny`, with `scope` and `ledger_scope` fields |
+| A request with `X-Delegated-By` naming a delegator whose `_delegate_allowlist` entry does not list the caller | 403 | `check5_opa_deny` |
+| A path with `-` or a second `/` | 403 | `check5_action_invalid` |
+| A request with a query string | 400 | `check5_params_fail` |
 
-`docker logs -f agent-identity-fabric-gateway-1` shows the decision on
-every call, signed, while you drive these by hand.
+`docker compose logs -f gateway` shows the signed decision record for every call while you drive these by hand. All outcomes: [gateway/README.md](../gateway/README.md#outcomes).
 
-**What authorization does not guarantee.** The gateway only ever answers
-"is this agent allowed to do this," never "was this a good idea." An LLM
-picking an in-scope but pointless tool call is not something any layer here
-catches — that's a model-quality problem, not an identity/authorization
-one. Full boundary: `docs/THREAT_MODEL.md` section 5.
+**What authorization does not guarantee.** The gateway answers "is this agent allowed to do this", never "was this a good idea". An LLM choosing an in-scope but pointless tool call is a model-quality problem, not an identity or authorization one. Full boundary: [THREAT_MODEL.md](THREAT_MODEL.md) section 5.
 
 ---
 
 ## The root `.env` file
 
-The one file you edit to point AIF at *your* infrastructure. It doesn't
-exist until you create it — `docker compose` auto-loads it from the repo
-root if it's there, and every value below has a working default without it,
-so an empty or absent `.env` is a valid state (that's the zero-config demo
-path).
+The file you edit to point AIF at your infrastructure. It does not exist until you create it. `docker compose` reads it from the repository root for variable substitution, and every value below has a working default without it, so an absent `.env` is valid (the bundled demo path).
 
 ```bash
-# <repo-root>/.env  -- create it yourself, it is gitignored
+# <repo-root>/.env: create it yourself; it is gitignored
 DOWNSTREAM_URL=http://host.docker.internal:8000
 ```
 
 | Variable | Default | Set it when |
 |---|---|---|
-| `DOWNSTREAM_URL` | `https://mcp-demo:8181` | Your tools live on one backend — this is the only line most deployments need. See step 2 for choosing the right host form. |
-| `TOOL_ROUTES_PATH` | *(empty = single backend)* | Your tools are split across several backends. Set to `/app/tool-routes.yaml` to enable per-tool routing from `cmd/provision-agents/tool-endpoints.yaml`. |
-| `DOWNSTREAM_CLIENT_CERT` | provisioner cert | Your tool server wants a *different* client cert for gateway→backend mTLS. Set to empty to drop mTLS to your backend entirely. |
-| `DOWNSTREAM_CLIENT_KEY` | provisioner key | As above. |
-| `DOWNSTREAM_CA` | `mcp-demo`'s cert | Your backend's TLS is signed by something else. |
+| `DOWNSTREAM_URL` | `https://mcp-demo:8181` | Your tools live on one backend. See step 2 for the host form. |
+| `TOOL_ROUTES_PATH` | empty (routing off) | Your tools are split across backends. Set to `/app/tool-routes.yaml` to use `cmd/provision-agents/tool-endpoints.yaml`. |
+| `DOWNSTREAM_CLIENT_CERT` | `/app/keystore/provisioner-cert.pem` | Your tool server expects a different client certificate. Set it to empty to turn off the gateway's client certificate and TLS settings for backends. |
+| `DOWNSTREAM_CLIENT_KEY` | `/app/keystore/provisioner-key.pem` | As above. |
+| `DOWNSTREAM_CA` | `/app/mcp-ca/server.crt` (the `mcp-demo` certificate) | Your backend's certificate is signed by another CA. Ignored when `DOWNSTREAM_CLIENT_CERT` is empty. |
+| `HLF_CACHE_TTL` | `25s` | You want a different ledger cache lifetime. A revoked agent is refused after the ledger commit plus up to this long; `0s` disables the cache. |
 
 Three rules that will save you a debugging session:
 
-1. **It's gitignored, deliberately.** `.env` is per-deployment, not
-   per-repo. Nothing here should ever be committed, and nothing here is a
-   secret the gateway needs to *start* — the real secrets live in
-   `oauth/.env` and `identity-service/.env`, which `aif setup` generates.
+1. **It is gitignored.** `.env` is per deployment. Nothing in it is needed for the gateway to start; the stack's secrets live in `oauth/.env`, `identity-service/.env` and `gateway/.env`, which setup and `aif up` generate. Do not put settings in `gateway/.env`: it is rewritten on every `aif up`.
+2. **Changes need `docker compose up -d gateway`, not `restart`.** Values are substituted when the container is created. Mounted files (certificates, `policy/gateway.rego`, the routes file content) are re-read on a restart; environment values are not.
+3. **`DOWNSTREAM_URL` is global.** Without routing, every action goes there, so one wrong value breaks every agent at once with a uniform 502. For per-tool backends, use `TOOL_ROUTES_PATH` (step 2).
 
-2. **Changes need `docker compose up -d gateway`, not `restart`.** `.env`
-   values are baked into a container **at creation**. A plain restart keeps
-   the old value and you'll chase a config change that never took effect.
-   (Bind-mounted *files* — certs, `policy/gateway.rego`, the routing
-   file — *are* re-read on a plain restart. Only env differs.)
-
-3. **`DOWNSTREAM_URL` is global.** In single-backend mode every action goes
-   there, so one stale value misroutes your entire fleet at once — and the
-   failure is a uniform 502, not something that points at the cause. If you
-   need per-tool backends, that's `TOOL_ROUTES_PATH` (step 2).
+The full gateway configuration, including variables compose does not pass through: [gateway/README.md](../gateway/README.md#configuration-reference).
 
 ---
 
 ## `aif` command reference
 
-Every command used above, in one place. `aif <command>` with no further
-args (or an unrecognized one) prints this same list from the binary
-itself, so it never goes stale relative to what's actually installed.
+The commands used in this guide:
 
-| Command | What it does |
+| Step | Commands |
 |---|---|
-| `aif setup` | One-time: install Fabric tooling, generate `oauth/.env` and `identity-service/.env`. |
-| `aif up` | Bring up Fabric, Keycloak, identity-service, gateway. Idempotent — safe to re-run. |
-| `aif down` | Stop and remove all containers and volumes. |
-| `aif status` | Show what's currently running. |
-| `aif doctor` | Health-check every component individually — which one isn't up, not just "something's wrong." |
-| `aif agent add <name> --tools a,b --owner x [--provider p] [--model m] [--max-depth n] [--yes]` | Write `agents/<name>.yaml` from a one-line description, then provision it. Refuses to overwrite an existing file. |
-| `aif agent <file.yaml>... [--reprovision] [--yes]` | Provision the named manifest(s) — see step 6. `--reprovision` revokes and re-issues. `--yes` skips the confirmation prompt (required in CI, hooks, or anywhere without a TTY — without it, provisioning fails closed rather than proceeding unasked). |
-| `aif agent revoke <file.yaml>...` | Revoke an agent's credentials on the ledger. It stops working immediately; the manifest and local files stay. |
-| `aif agent remove <file.yaml>...` | Revoke, then also delete the manifest and `agents/provisioned/<name>/` — full teardown. |
-| `aif tool add <name> --url <backend>` | Register one tool's route — see step 2. |
-| `aif tool add <name> --mcp-command "..."` | Front a real MCP server with `aif_client.mcp_adapter`, backgrounded automatically. |
-| `aif tool <routes-file.yaml>...` | Bulk-register every route in one or more files shaped like `tool-endpoints.yaml`. |
-| `aif tool stop <name>` | Stop a backgrounded `mcp_adapter` started by `--mcp-command`. |
-| `aif connect python <agent>` | Print the `AIFAgent.from_env(...)` snippet for that agent — a reminder, not a process; nothing to start or stop. |
-| `aif connect curl \| node <agent>` | Start the local proxy sidecar for an agent that can't do mTLS/DPoP itself — see step 7. |
-| `aif connect claude \| cursor <agent>` | Write the MCP host config for Claude Desktop/Cursor. |
-| `aif connect stop <agent>` | Stop a backgrounded proxy sidecar started by `curl`/`node`. |
-| `aif validate` | Cross-check manifests, tool routing, and policy against each other before a live run. |
+| Setup and lifecycle | `aif setup`, `aif up`, `aif down`, `aif status`, `aif doctor` |
+| Agents | `aif agent add`, `aif agent <file.yaml>... [--reprovision] [--yes]`, `aif agent revoke`, `aif agent remove`, `aif validate` |
+| Tools | `aif tool add <name> --url`, `aif tool add <name> --mcp-command`, `aif tool <routes-file.yaml>...`, `aif tool stop` |
+| Connecting | `aif connect python`, `aif connect curl` or `node`, `aif connect claude` or `cursor`, `aif connect stop` |
 
-`aif <command> --help`-style output doesn't exist per-subcommand yet — the
-one usage block above is deliberately the whole reference; there's no
-deeper flag documentation to go look for beyond what's shown when you
-mistype a command.
+`aif` with no arguments prints the full usage. `aif agent add --help` and `aif tool add --help` print flag help. `aif down` removes containers and volumes but leaves host files such as `agents/provisioned/`, the `.env` files and the keystore. `aif agent revoke` is not instant at the gateway: a revoked agent can pass until its cached ledger answer expires (`HLF_CACHE_TTL`, 25 seconds by default), and the Keycloak client stays in place.
+
+Full reference, including what each command runs and the files it writes: [cmd/aif/README.md](../cmd/aif/README.md).
 
 ---
 
-## Known limitations (current, not aspirational)
+## Known limitations
 
-- **One backend at a time, unless you opt into per-tool routing.**
-  `DOWNSTREAM_URL` alone is a single address for everything;
-  `tool-endpoints.yaml` ships empty, so a fresh checkout always starts
-  single-backend.
-- **A numeric range needs zero new files; anything else needs one dedicated
-  file plus a one-line hook** — there's no way to add a *restrictive* Rego
-  rule from a fully separate file with the current single-`allow`-rule
-  design.
-- **The proxy sidecar (or MCP bridge) has to keep running** for as long as
-  the agent using it is active — no managed process/service wrapper yet.
-- **Plain HTTP is the quick-start path for your tool server, not the only
-  one.** mTLS is one `gen-server-cert.sh` call away (step 1).
-
-None of these are architectural dead ends — they're the current shape of
-the system, tracked as concrete next steps in the project roadmap.
+- **One backend at a time, unless you turn on per-tool routing.** `DOWNSTREAM_URL` alone is one address for everything; `tool-endpoints.yaml` ships empty and `TOOL_ROUTES_PATH` unset.
+- **A numeric range or a delegator entry needs no new rule; anything else needs a rule in `policy/gateway.rego` plus one line in `allow`.** A separate file cannot add a restriction on its own, because the gateway evaluates only `allow`.
+- **The local proxy, MCP bridge and MCP adapter must keep running** while the agent or tool that uses them is active. `aif` starts them as background processes, with no service manager.
+- **Revocation is not instant at the gateway.** It takes effect after the ledger commit plus up to `HLF_CACHE_TTL`.
+- **Plain HTTP to your tool server gives up the gateway-to-tool mutual TLS.** Adding TLS starts with `scripts/gen-server-cert.sh` (step 1).

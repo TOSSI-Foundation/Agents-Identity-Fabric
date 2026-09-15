@@ -67,7 +67,7 @@ func (m *mTLSCheck) Check(r *http.Request) (agentDID string, certPEM []byte, err
 	cert := r.TLS.PeerCertificates[0]
 
 	// ── FAIL-CLOSED: verify cert chain against Fabric CA root ────────────────
-	// This catches expired certs, wrong CA, revoked-by-CRL (if CRL is in pool).
+	// This catches expired certs and a wrong CA. There is no CRL or OCSP check here.
 	opts := x509.VerifyOptions{
 		Roots:     m.caPool,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},

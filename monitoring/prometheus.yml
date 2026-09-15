@@ -40,8 +40,9 @@ scrape_configs:
 
   # Hyperledger Fabric orderer + peers — native operations/metrics service,
   # already configured with `metrics.provider: prometheus` in
-  # network/docker-compose-net.yml. Only reachable if the Fabric network
-  # (make fabric-up) is running; targets simply show as "down" otherwise.
+  # network/docker-compose-net.yml. The prometheus service joins the external
+  # fabric_test network, so the monitoring profile cannot start at all until the
+  # Fabric network (make fabric-up) has created it; a stopped peer shows as down.
   - job_name: fabric
     static_configs:
       - targets:

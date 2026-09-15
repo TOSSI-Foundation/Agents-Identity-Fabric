@@ -2,9 +2,8 @@
 
 // Package scripts — FULL-STACK end-to-end test of the 5-check trust gateway.
 //
-// This is the authoritative full-stack test. Unlike the
-// --no-dpop bash script (which hits the MCP server directly and only exercises its
-// header validation), this test drives the REAL gateway path:
+// This is the authoritative full-stack test. It drives the REAL gateway path, not
+// a shortcut to the tool server:
 //
 //	mTLS (real Fabric-CA agent cert) → DPoP (real RFC 9449 proof, reusing
 //	buildDPoPProof from test_oauth_dpop_test.go) → JWT (real Keycloak introspection)
@@ -41,7 +40,10 @@
 //
 // Usage:
 //
-//	cd scripts && go test -tags e2e -run TestE2EGatewayMatrix -timeout 180s
+//	cd scripts && go test -count=1 -tags e2e -run TestE2EGatewayMatrix -timeout 180s
+//
+// (`make e2e` runs the same test with -timeout 120s; -count=1 stops go test from
+// replaying a cached pass without contacting the stack.)
 //
 // Key material returned by identity-service is held in memory only and never
 // written to /tmp.
@@ -291,8 +293,8 @@ func secret(t *testing.T, envVar string) string {
 // TestE2EGatewayMatrix drives three scenarios through the live gateway: an allowed
 // call, an OPA scope-mismatch denial, and a ledger-revoked denial. These are the
 // three ways the pipeline can end for a syntactically valid request, and together
-// they are the proof-of-deny demonstration referenced by docs/AGENT_MANIFEST.md —
-// run this test and read its output rather than trusting a static table.
+// they are the proof-of-deny demonstration: run this test and read its output
+// rather than trusting a static table.
 func TestE2EGatewayMatrix(t *testing.T) {
 	// e2e-allow — all 5 checks pass → 200.
 	allow := provisionAgent(t, "e2e-allow", "example_tool", "e2e-allow@example.test")

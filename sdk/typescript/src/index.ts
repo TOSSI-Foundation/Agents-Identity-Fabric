@@ -6,13 +6,13 @@
  *
  *   import { AIFAgent } from "aif-client";
  *
- *   const agent = AIFAgent.fromEnv("agents/provisioned/web-searcher/agent.env");
- *   const resp = await agent.call("search_web", { query: "fabric ca" });
+ *   const agent = AIFAgent.fromEnv("agents/provisioned/my-agent/agent.env");
+ *   const resp = await agent.call("example_tool", { note: "hello" });
  *
  * For agents in other languages (or that can't import this package), run
  * the Python SDK's bundled sidecar and speak plain HTTP to it instead:
  *
- *   python -m aif_client.proxy --env agents/provisioned/web-searcher/agent.env --port 4001
+ *   python3 -m aif_client.proxy --env agents/provisioned/my-agent/agent.env --port 4001
  */
 
 export { AIFAgent } from "./client.js";

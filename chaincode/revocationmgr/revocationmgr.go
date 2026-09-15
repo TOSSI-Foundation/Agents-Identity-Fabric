@@ -37,7 +37,7 @@ func (c *RevocationMgrContract) RevokeAgent(ctx contractapi.TransactionContextIn
 	if mspID != "SecurityOrgMSP" {
 		return fmt.Errorf("only SecurityOrgMSP may revoke agents, got %s", mspID)
 	}
-	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil {
+	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil { // write gate: see RecordDelegation in delegationchain
 		return fmt.Errorf("only the system-provisioner identity may revoke agents: %w", roleErr)
 	}
 
@@ -87,7 +87,7 @@ func (c *RevocationMgrContract) RevokeDelegation(ctx contractapi.TransactionCont
 	if mspID != "SecurityOrgMSP" {
 		return fmt.Errorf("only SecurityOrgMSP may revoke delegations, got %s", mspID)
 	}
-	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil {
+	if roleErr := ctx.GetClientIdentity().AssertAttributeValue("role", "system-provisioner"); roleErr != nil { // write gate: see RecordDelegation in delegationchain
 		return fmt.Errorf("only the system-provisioner identity may revoke delegations: %w", roleErr)
 	}
 

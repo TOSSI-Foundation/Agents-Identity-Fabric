@@ -203,7 +203,7 @@ func mergeToolRoutes(root string, entries map[string]string) error {
 // shared CA already happened to be its cert, which `aif tool add` cannot
 // safely assume or wire up on its own. mTLS on this leg is still possible,
 // it's just a manual DOWNSTREAM_CA setup today (docs/DEPLOYMENT.md), the
-// same as it already is for a hand-run adapter or du_server.py.
+// same as it already is for a hand-run adapter or any other tool server.
 func startMCPAdapter(root, name, mcpCommand string) (string, error) {
 	ip, err := hostIP()
 	if err != nil {

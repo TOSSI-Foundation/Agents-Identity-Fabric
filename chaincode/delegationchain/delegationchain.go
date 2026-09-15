@@ -165,11 +165,11 @@ func activeEdgeFor(ctx contractapi.TransactionContextInterface, agentDID string,
 //     the ceiling is INHERITED from the parent and the caller's maxDepth is ignored,
 //     so a child cannot raise the limit its parent was issued under.
 //
-// An agent may hold at most one unexpired active edge. Rejecting a second edge at
-// mint time is what makes depth derivation O(1) and sound: every agent has at most
-// one parent, so the delegation graph is a forest and cannot contain a cycle.
+// An agent may hold at most one unexpired active edge, so at any moment every agent
+// has at most one parent. Revoking an edge and minting a new one can still produce a
+// cycle; resolveChain's hop bound turns that into an error, which the gateway denies.
 //
-// Only SecurityOrgMSP may record delegations, matching RevokeDelegation below.
+// Only the SecurityOrgMSP system-provisioner identity may record delegations.
 func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionContextInterface, id, fromIdentity, toAgentDID string, maxDepth int, scope, issuedAt, expiresAt string) (int, error) {
 	if id == "" {
 		return 0, fmt.Errorf("id must not be empty")
@@ -194,10 +194,10 @@ func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionCo
 		return 0, fmt.Errorf("self-delegation is not permitted: %s", toAgentDID)
 	}
 
-	// Only SecurityOrgMSP may mint a delegation edge, matching RevokeDelegation
-	// below and the four entry points in agentregistry and revocationmgr. The
-	// on-chain invariants constrain what an edge may say; this constrains who may
-	// create one at all. §5.4 of the paper is the account of why it was missing.
+	// Write gate, shared by all six write functions: the caller must be a
+	// SecurityOrgMSP client whose certificate carries role=system-provisioner
+	// (enrolled by scripts/bootstrap-provisioner.sh). To move write authority, change
+	// both literals in all six functions, enroll that identity, and upgrade the chaincode.
 	mspID, mspErr := ctx.GetClientIdentity().GetMSPID()
 	if mspErr != nil {
 		return 0, fmt.Errorf("failed to get MSP ID: %w", mspErr)
@@ -297,7 +297,7 @@ func (c *DelegationChainContract) RecordDelegation(ctx contractapi.TransactionCo
 // ancestry on every verification, revoking one edge immediately invalidates every
 // delegation beneath it — revocation is transitive without touching descendants.
 //
-// Only SecurityOrgMSP may revoke, matching RevocationMgr's authorization rule.
+// Only the SecurityOrgMSP system-provisioner identity may revoke, as in RevocationMgr.
 func (c *DelegationChainContract) RevokeDelegation(ctx contractapi.TransactionContextInterface, id, reason string) error {
 	if id == "" {
 		return fmt.Errorf("id must not be empty")
@@ -346,7 +346,7 @@ func (c *DelegationChainContract) RevokeDelegation(ctx contractapi.TransactionCo
 // recomputed from the ledger on each call — none is read off a token.
 type ChainInfo struct {
 	Valid     bool     `json:"valid"`
-	Depth     int      `json:"depth"`     // hops from the human root (0 when !Valid)
+	Depth     int      `json:"depth"`     // depth stored on the agent's edge at mint time (0 when !Valid)
 	ExpiresAt string   `json:"expiresAt"` // EARLIEST expiry in the chain ("" when !Valid)
 	Scope     []string `json:"scope"`     // effective scope: intersection along the chain
 }
@@ -365,8 +365,8 @@ type ChainInfo struct {
 //     a scope check that passed at mint time cannot be outlived by a parent whose
 //     own grant later narrowed.
 //
-// Cost is bounded by the chain ceiling (<= MaxDelegationDepth, currently 3), so this
-// is a small constant number of state reads, not an unbounded traversal.
+// Cost is bounded by maxAllowedDepth (the gateway passes its MaxDelegationDepth, 3 as
+// shipped), so this is a small number of state reads, not an unbounded traversal.
 //
 // FAIL-CLOSED: a missing, revoked, or expired ancestor invalidates the whole chain.
 func resolveChain(ctx contractapi.TransactionContextInterface, agentDID string, maxAllowedDepth int) (*ChainInfo, error) {
@@ -392,8 +392,8 @@ func resolveChain(ctx contractapi.TransactionContextInterface, agentDID string, 
 	}
 	earliestStr := edge.ExpiresAt
 
-	// The single-active-edge invariant makes the graph a forest, so this cannot
-	// cycle. The bound is belt-and-braces against a future change that relaxes it.
+	// One active edge per agent does not rule out a cycle (revoke, then re-delegate),
+	// so the walk stops after maxAllowedDepth hops and returns an error instead.
 	cur := edge
 	for hops := 0; strings.HasPrefix(cur.FromIdentity, agentDIDPrefix); hops++ {
 		if hops > maxAllowedDepth {
