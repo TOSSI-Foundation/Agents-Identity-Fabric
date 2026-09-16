@@ -23,13 +23,29 @@ Every agent gets an X.509 certificate issued by the Fabric CA and a DPoP-bound O
 
 ```mermaid
 flowchart LR
-    A["Agent<br/>(SDK or local proxy)"] -->|"mTLS + DPoP + token"| G["gateway :9090"]
-    G -->|"check 3: introspection"| K["Keycloak"]
-    G -->|"check 4: ledger read"| F["Hyperledger Fabric"]
-    G -->|"allowed requests only"| M["mcp-demo<br/>(tool server)"]
-    P["make provision"] --> I["identity-service :8082"]
-    P --> K
-    I -->|"enroll and register"| F
+    A["Agent<br/>(SDK or local proxy)"]
+    K["Keycloak :8080"]
+    G["gateway :9090"]
+    F["Hyperledger Fabric"]
+    M["mcp-demo<br/>(tool server)"]
+    A -->|"(1) token request with DPoP proof"| K
+    A -->|"(2) mTLS + DPoP + token (checks 1 and 2)"| G
+    G -->|"(3) introspection (check 3)"| K
+    G -->|"(4) ledger read (check 4)"| F
+    G -->|"(5) policy (check 5), then allowed requests only"| M
+```
+
+Provisioning, once per agent (`make provision`):
+
+```mermaid
+flowchart LR
+    P["make provision"]
+    I["identity-service :8082"]
+    F2["Hyperledger Fabric"]
+    K2["Keycloak"]
+    P -->|"(A) enroll, delegate"| I
+    I -->|"(B) certificate and ledger writes"| F2
+    P -->|"(C) OAuth client and scopes"| K2
 ```
 
 | Stage | Refused with |
@@ -104,7 +120,7 @@ This runs two scripts. Both prompt for input, and the installer asks for your `s
 1. `scripts/install-prereqs.sh` checks Docker, Docker Compose, Go, git, curl, jq, OPA and the Fabric binaries, installs what is missing, and prints a summary. A tool that is already present shows as `✓  <tool>  <version>`. If any item is marked `✗` or `⚠`, the script exits with an error and `make setup` stops; fix the item and run `make setup` again.
 2. `scripts/configure-secrets.sh` walks through three groups: `oauth/.env` (Keycloak admin credentials, plus four client secret placeholders that nothing reads), `identity-service/.env` (wallet passphrase), and `gateway/.env` (shown only; `make up` writes it). Missing files are generated with random values and mode 0600.
 
-When it finishes it prints `Setup complete. Run 'aif up' to start the stack.` (the `make` equivalent is `make up`).
+When it finishes it prints `Setup complete. Open a new shell, then run 'make up' to start the stack.`
 
 Back up `oauth/.env` and `identity-service/.env`. They are gitignored, and wallet files encrypted with a lost passphrase cannot be decrypted.
 
@@ -130,7 +146,7 @@ The first run pulls images and builds the chaincode and service images, so it ta
 1. `make fabric-up`: `scripts/network-up.sh` starts the three Fabric CAs, enrolls the organization identities, generates the genesis block, starts the orderer and three peers, and creates the channel `agent-trust-channel`. `scripts/deploy-cc.sh` deploys the chaincodes `agentregistry`, `delegationchain` and `revocationmgr`. `scripts/bootstrap-provisioner.sh` enrolls the `system-provisioner` identity.
 2. `make app-up`: `scripts/gen-secrets.sh` creates any missing `.env` files and development TLS certificates. Keycloak starts and imports the realm `agent-identity`, whose only client is `gateway-introspect`. `oauth/scripts/bootstrap-keycloak.sh` checks the realm, creates the e2e fixture clients and grants roles to `gateway-introspect` (its output is discarded here). `scripts/gen-gateway-secret.sh` writes `gateway/.env`. Then `identity-service`, `gateway` and `mcp-demo` start.
 
-When it finishes it prints `Stack is up. Run 'aif agent <your-manifest>.yaml' to provision your agents.` (the `make` equivalent is step 5).
+When it finishes it prints `Stack is up. Copy agents/_template.yaml to agents/<name>.yaml, then run 'make provision'.` (that is step 5).
 
 Check the containers:
 
@@ -354,6 +370,7 @@ If Prometheus or Grafana are running, `make down` asks whether to stop them (in 
 Full clean start:
 
 ```bash
+sudo rm -rf identity-service/wallet   # written by root inside the container
 make clean-hard && make setup && make up && make provision
 ```
 

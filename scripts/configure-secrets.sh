@@ -158,6 +158,8 @@ ask_yn() {
 #  Group 1 — oauth/.env
 #  Variables: KEYCLOAK_ADMIN, KEYCLOAK_ADMIN_PASSWORD,
 #             KEYCLOAK_CLIENT_SECRET_{FINANCE,RESEARCH,OPS,PARTNER}
+#  The four KEYCLOAK_CLIENT_SECRET_* values are placeholders: nothing in this
+#  repository reads them. Agent client secrets come from Keycloak at provisioning.
 # ─────────────────────────────────────────────────────────────────────────────
 WRITTEN_FILES=()
 KEPT_KEYS=()
@@ -213,8 +215,8 @@ configure_oauth() {
   unset kc_admin_pass finance research ops partner
 
   log_ok "Wrote oauth/.env  (perms: 600, values not shown)"
-  printf "  ${DIM}  Note: KEYCLOAK_CLIENT_SECRET_* are pre-seeded for future auto-provisioning\n"
-  printf "        of agents. The current demo bootstrap uses Keycloak-managed secrets.${NC}\n"
+  printf "  ${DIM}  Note: KEYCLOAK_CLIENT_SECRET_* are placeholders that nothing reads.\n"
+  printf "        Agent client secrets are created by Keycloak during provisioning.${NC}\n"
   WRITTEN_FILES+=("${OAUTH_ENV}")
 }
 
@@ -296,8 +298,9 @@ configure_gateway() {
   printf "     You do not need to set it manually here.\n\n"
 
   if $exists; then
-    printf "  ${DIM}  If you want 'make up' to regenerate it, delete gateway/.env:\n"
-    printf "     rm gateway/.env\n${NC}\n"
+    printf "  ${DIM}  'make app-up' rewrites gateway/.env from the secret Keycloak holds.\n"
+    printf "     To rotate it, regenerate the gateway-introspect secret in the Keycloak\n"
+    printf "     Admin Console (Clients, gateway-introspect, Credentials), then run make app-up.\n${NC}\n"
   fi
 }
 

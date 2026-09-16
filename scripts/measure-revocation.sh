@@ -2,13 +2,16 @@
 # measure-revocation.sh — Revoke an agent and measure how long until
 # the identity-service confirms the revocation on the ledger.
 #
-# The trust gateway has HLFCacheTTL=25s (see gateway/config.go). After the
-# ledger confirms revocation, the gateway will deny ALL requests from that
-# agent within 25s (when its cache entry expires). Total worst-case propagation
-# is therefore: T_ledger_confirm + 25s < 30s guarantee only if T_ledger_confirm < 5s.
+# The gateway caches each agent's ledger answer for HLF_CACHE_TTL (default 25s,
+# set on the gateway service in docker-compose.yml, or 0 to disable the cache).
+# After the ledger confirms revocation, the gateway denies that agent once its
+# cache entry expires. Worst-case propagation is therefore
+# T_ledger_confirm + cache lifetime.
 #
-# This script measures T_ledger_confirm. The full gateway cache flush is not
-# measurable without live mTLS+DPoP credentials; the cache TTL is a hard bound.
+# This script measures T_ledger_confirm only and adds GATEWAY_CACHE_TTL_S, which
+# must match the gateway's HLF_CACHE_TTL in seconds:
+#   GATEWAY_CACHE_TTL_S=10 make revoke-agent ID=<agent-id>
+# It does not call the gateway.
 #
 # Usage: ./measure-revocation.sh <agent-id>
 #        make revoke-agent ID=<agent-id>
@@ -106,23 +109,23 @@ fi
 T_LEDGER_MS=$(( (T_CONFIRMED - T_START) / 1000000 ))
 T_LEDGER_S=$(echo "scale=2; $T_LEDGER_MS / 1000" | bc)
 
-GATEWAY_CACHE_TTL_S=25
+GATEWAY_CACHE_TTL_S="${GATEWAY_CACHE_TTL_S:-25}"  # keep equal to the gateway's HLF_CACHE_TTL
 WORST_CASE_S=$(echo "scale=2; $T_LEDGER_S + $GATEWAY_CACHE_TTL_S" | bc)
 
 echo ""
 echo "=== RESULTS ==="
 printf "Ledger confirmation time : %.2fs (%dms)\n" "$T_LEDGER_S" "$T_LEDGER_MS"
-printf "Gateway cache TTL        : %ds (hardcoded in gateway/config.go)\n" "$GATEWAY_CACHE_TTL_S"
+printf "Gateway cache TTL        : %ss (GATEWAY_CACHE_TTL_S; must match HLF_CACHE_TTL)\n" "$GATEWAY_CACHE_TTL_S"
 printf "Worst-case propagation   : %.2fs\n" "$WORST_CASE_S"
 echo ""
 if (( $(echo "$WORST_CASE_S < 30" | bc -l) )); then
   echo "[PASS] Worst-case propagation (${WORST_CASE_S}s) is under the 30s target."
 else
   echo "[WARN] Worst-case propagation (${WORST_CASE_S}s) EXCEEDS 30s target."
-  echo "       Consider reducing HLFCacheTTL in gateway/config.go."
-  echo "       Current: 25s. To hit 30s target with ${T_LEDGER_S}s ledger time,"
+  echo "       Consider lowering HLF_CACHE_TTL on the gateway service."
+  echo "       Current: ${GATEWAY_CACHE_TTL_S}s. To hit 30s target with ${T_LEDGER_S}s ledger time,"
   TARGET_TTL=$(echo "scale=0; 30 - $T_LEDGER_S" | bc)
-  echo "       set HLFCacheTTL to ${TARGET_TTL}s or less."
+  echo "       set HLF_CACHE_TTL to ${TARGET_TTL}s or less."
 fi
 
 echo ""

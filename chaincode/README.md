@@ -102,7 +102,7 @@ cd chaincode/agentregistry && go build && rm agentregistry
 The script passes no `--signature-policy` and no `--channel-config-policy`, so every chaincode uses the channel's `/Channel/Application/Endorsement` policy: `MAJORITY Endorsement`, which with three organizations means peers of two organizations must endorse each write. There is no `Init` function and no private data collection. See [Fabric endorsement policies](https://hyperledger-fabric.readthedocs.io/en/release-2.5/endorsement-policies.html).
 
 > [!IMPORTANT]
-> `scripts/deploy-cc.sh` is not re-runnable on a channel that already has the chaincode committed. `CC_VERSION="1.0"` and `CC_SEQUENCE=1` are fixed, a second `commit` at the same sequence fails, packaging is skipped when the old package file exists, and a second `docker cp` copies into the existing `/tmp/chaincode/<name>` folder instead of replacing it. Its header comment calling it idempotent is wrong. Use the upgrade procedure below.
+> `scripts/deploy-cc.sh` is not re-runnable on a channel that already has the chaincode committed. `CC_VERSION="1.0"` and `CC_SEQUENCE=1` are fixed, a second `commit` at the same sequence fails, packaging is skipped when the old package file exists, and a second `docker cp` copies into the existing `/tmp/chaincode/<name>` folder instead of replacing it. Its header comment says so. Use the upgrade procedure below.
 
 ## Upgrade deployed chaincode
 

@@ -10,7 +10,7 @@ The shipped setup is for development: Prometheus has no authentication and Grafa
 flowchart LR
     user["Browser on the host"] -->|"127.0.0.1:3000"| grafana["grafana"]
     user -->|"127.0.0.1:9099"| prom["prometheus"]
-    grafana -->|"http://prometheus:9090"| prom
+    grafana -->|"datasource prometheus:9090"| prom
     prom -->|"gateway:9091/metrics"| gw["gateway"]
     prom -->|"keycloak:9000/metrics"| kc["keycloak"]
     prom -->|"9443 to 9446 /metrics"| fab["orderer and 3 peers"]

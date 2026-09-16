@@ -129,7 +129,7 @@ preflight() {
 
   # go binary
   if ! command -v go >/dev/null 2>&1; then
-    fail "go is not on PATH.  Install Go >= 1.21 and retry."
+    fail "go is not on PATH.  Install Go >= 1.26 and retry."
   fi
   ok "go found: $(go version | awk '{print $3}')"
 
@@ -255,6 +255,10 @@ confirm() {
   local extra=""
   if [ "${OPT_REPROVISION}" -eq 1 ]; then
     extra=" ${YELLOW}(--reprovision: existing agents will be REVOKED and recreated)${NC}"
+  fi
+  # Without a terminal there is nobody to answer; refuse instead of reporting success.
+  if [ ! -t 0 ]; then
+    fail "No terminal to confirm provisioning. Re-run with --yes (make provision ARGS=--yes)."
   fi
   printf "  Proceed with provisioning?%b [y/N] " "${extra}"
   local ans

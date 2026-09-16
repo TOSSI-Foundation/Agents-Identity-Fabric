@@ -146,7 +146,7 @@ Differences:
 |---|---|---|
 | Status below 400 | nothing; resolves to `AIFResponse` | Allowed and answered by the tool server. |
 | `401` (after the retry) | `AuthenticationError` | One of checks 1 to 4 failed: mTLS certificate, DPoP proof, token introspection, or the ledger. The body does not say which. |
-| `403` | `PermissionDeniedError` | Token and certificate binding mismatch, an invalid action name, or an OPA policy denial. The `.hint` text mentions only the policy. |
+| `403` | `PermissionDeniedError` | Token and certificate binding mismatch, an invalid action name, or an OPA policy denial. The `.hint` text lists these causes. |
 | `400` | `GatewayError` | Body is not a JSON object, is over 1 MiB, or the URL has a query string. |
 | `502` | `GatewayError` | No route for the action, or the tool server was unreachable. |
 | `503` | `GatewayError` | The allow decision record could not be signed. |
@@ -155,7 +155,7 @@ Differences:
 | Token endpoint failure | `TokenError` | A network failure reads `token request to <url> failed: fetch failed`. |
 | Gateway unreachable, TLS failure | Node `Error` (for example `code: "ECONNREFUSED"`) | Not wrapped: `instanceof AIFError` is false. |
 
-`GatewayError` and its subclasses have `statusCode`, `body` and `hint`; the message is `gateway returned <status>: <body>`. All SDK errors extend `AIFError`. A tool server's own `401` or `403` is reported the same way as the gateway's, and a `401` is retried once.
+`GatewayError` and its subclasses have `statusCode`, `body` and `hint`; the message is `gateway returned <status>: <body>` (`<empty>` when the body is blank), followed by a `hint:` line for the 401 and 403 subclasses. All SDK errors extend `AIFError`. A tool server's own `401` or `403` is reported the same way as the gateway's, and a `401` is retried once.
 
 ## Limits and pitfalls
 

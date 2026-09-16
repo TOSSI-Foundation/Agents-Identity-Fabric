@@ -3,9 +3,11 @@
 // Writes agent.crt, agent.key (0600), agent.env, agent.json to
 // agents/provisioned/<name>/ for each successfully provisioned agent.
 //
-// Usage:
+// Usage (make provision runs this through scripts/provision.sh, which also exports
+// AIF_IDENTITY_URL, AIF_IDENTITY_CLIENT_CERT, AIF_IDENTITY_CLIENT_KEY and
+// AIF_IDENTITY_CA for the identity-service mTLS client):
 //
-//	go run ./cmd/provision-agents/ [flags]
+//	cd cmd/provision-agents && go run . --root "$(git rev-parse --show-toplevel)" [flags]
 //
 // Flags:
 //
@@ -676,9 +678,12 @@ func writeOutputFiles(dir string, m *Manifest, idResp *identityResp, secret, roo
 			"KEYCLOAK_TOKEN_URL=%s\n"+
 			"IDENTITY_SERVICE_URL=%s\n"+
 			"AGENT_DID=%s\n"+
-			"AGENT_SCOPE=%s\n"+
-			"AGENT_CERT_PATH=%s\n"+
-			"AGENT_KEY_PATH=%s\n"+
+			// Quoted: the scope list contains spaces and paths may too, and
+			// `set -a; source agent.env` must work in bash. Both SDK parsers
+			// strip one layer of surrounding quotes.
+			"AGENT_SCOPE=\"%s\"\n"+
+			"AGENT_CERT_PATH=\"%s\"\n"+
+			"AGENT_KEY_PATH=\"%s\"\n"+
 			// GATEWAY_URL is consumed by the aif-client SDK (sdk/python). The
 			// gateway serves a self-signed dev TLS cert; the SDK verifies it by
 			// auto-discovering gateway/tls/server.crt (walking up from this
@@ -687,7 +692,7 @@ func writeOutputFiles(dir string, m *Manifest, idResp *identityResp, secret, roo
 		m.Name,
 		secret, // written to file only — never logged
 		"http://localhost:8080/realms/agent-identity/protocol/openid-connect/token",
-		"http://localhost:8082",
+		identityBaseURL(), // the URL this run used: https when the control-plane client cert is set
 		idResp.DID,
 		strings.Join(m.Scope, " "),
 		filepath.Join(absDir, "agent.crt"),

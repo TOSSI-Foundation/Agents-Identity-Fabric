@@ -2,8 +2,8 @@
 
     from aif_client import AIFAgent
 
-    agent = AIFAgent.from_env("agents/provisioned/web-searcher/agent.env")
-    result = agent.post("/search_web", {"query": "fabric ca"})
+    agent = AIFAgent.from_env("agents/provisioned/my-agent/agent.env")
+    result = agent.post("/example_tool", {"note": "hello"})
 
 Everything underneath -- mTLS, the DPoP-bound token, a fresh DPoP proof per
 request, retry-on-401 -- is handled here so the caller never sees it. The
@@ -16,7 +16,6 @@ from __future__ import annotations
 import json as jsonlib
 import ssl
 from typing import Any, Mapping
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -29,13 +28,14 @@ from .token import TokenManager
 def _htu(url: str) -> str:
     """RFC 9449 htu: scheme://host[:port]/path -- no query, no fragment.
 
-    Must equal what the gateway reconstructs in ``buildHTU`` (scheme + host +
-    path), so it is derived from the exact URL the client dials.
+    Must equal what the gateway reconstructs in ``buildHTU``: the scheme, the
+    Host header this client sends, and the path. httpx normalizes the URL
+    before sending (lowercase host, default port dropped), so the proof is
+    built from that same normalized form. ``GATEWAY_URL=https://Host:443``
+    then signs ``https://host/...``, exactly what the gateway rebuilds.
     """
-    parts = urlsplit(url)
-    scheme = parts.scheme or "https"
-    path = parts.path or "/"
-    return f"{scheme}://{parts.netloc}{path}"
+    u = httpx.URL(url)
+    return f"{u.scheme}://{u.netloc.decode('ascii')}{u.path or '/'}"
 
 
 class AIFResponse:
@@ -108,7 +108,7 @@ class AIFAgent:
         return self.request("POST", path, body=body, **kwargs)
 
     def call(self, tool: str, body: Any = None, **kwargs: Any) -> AIFResponse:
-        """Invoke a tool by name. ``call("search_web", {...})`` == POST /search_web."""
+        """Invoke a tool by name. ``call("example_tool", {...})`` == POST /example_tool."""
         path = tool if tool.startswith("/") else "/" + tool
         return self.request("POST", path, body=body, **kwargs)
 

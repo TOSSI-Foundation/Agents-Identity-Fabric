@@ -89,10 +89,16 @@ func spawnDaemon(root, kind, name, cmdName string, args []string, workDir string
 		return daemonState{}, fmt.Errorf("starting %s: %w", kind, err)
 	}
 
-	time.Sleep(400 * time.Millisecond)
-	if sigErr := cmd.Process.Signal(syscall.Signal(0)); sigErr != nil {
+	// Wait for the child rather than probing it with signal 0: a child that has
+	// already exited but was never reaped is a zombie, and signal 0 still
+	// succeeds on a zombie, so a crashed proxy would be reported as started.
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-exited:
 		tail, _ := os.ReadFile(daemonLogPath(root, kind, name))
 		return daemonState{}, fmt.Errorf("%s exited immediately -- %s:\n%s", kind, daemonLogPath(root, kind, name), tail)
+	case <-time.After(400 * time.Millisecond):
 	}
 
 	st := daemonState{PID: cmd.Process.Pid, Port: port}

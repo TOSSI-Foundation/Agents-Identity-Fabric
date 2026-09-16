@@ -15,7 +15,7 @@ setup: ## First-time setup: install prerequisites then configure secrets
 	@bash scripts/install-prereqs.sh
 	@bash scripts/configure-secrets.sh
 	@echo ""
-	@printf "  $(GREEN)Setup complete. Run 'aif up' to start the stack.$(NC)\n\n"
+	@printf "  $(GREEN)Setup complete. Open a new shell, then run 'make up' to start the stack.$(NC)\n\n"
 
 check-prereqs: ## Check prerequisites without installing anything (CI-safe)
 	@bash scripts/install-prereqs.sh --check
@@ -24,7 +24,7 @@ help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  $(GREEN)%-20s$(NC) %s\n", $$1, $$2}'
 
 up: fabric-up app-up ## Bring up the entire stack from clean state
-	@echo "$(GREEN)Stack is up. Run 'aif agent <your-manifest>.yaml' to provision your agents.$(NC)"
+	@echo "$(GREEN)Stack is up. Copy agents/_template.yaml to agents/<name>.yaml, then run 'make provision'.$(NC)"
 
 fabric-up: ## Bootstrap Fabric network (peers, orderer, CAs, channel, chaincode)
 	@echo "[make] Starting Fabric network..."

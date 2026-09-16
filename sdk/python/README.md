@@ -103,7 +103,7 @@ To run the bundled example script instead:
 python3 sdk/python/examples/python_agent.py agents/provisioned/my-agent/agent.env example_tool '{"note": "hello"}'
 ```
 
-It prints the DID, the scopes, the call, then the status and the JSON body. It exits `2` on missing arguments and `1` after a `ConfigError`, `TokenError`, `PermissionDeniedError` or `AuthenticationError`. Its docstring uses `web-searcher` and `search_web`, which are placeholders; the shipped stack has no such tool. The gateway sets the identity headers (`X-Agent-DID`, `X-Human-Sub`, `X-Agent-Scope`, `X-HLF-Verified`) on the request it forwards to the tool server, not on the response; `mcp-demo` echoes the verified identity in the JSON body instead.
+It prints the DID, the scopes, the call, then the status and the JSON body. It exits `2` on missing arguments and `1` after a `ConfigError`, `TokenError`, `PermissionDeniedError` or `AuthenticationError`. Its docstring shows the same `my-agent` / `example_tool` command. The gateway sets the identity headers (`X-Agent-DID`, `X-Human-Sub`, `X-Agent-Scope`, `X-HLF-Verified`) on the request it forwards to the tool server, not on the response; `mcp-demo` echoes the verified identity in the JSON body instead.
 
 ## API
 
@@ -185,7 +185,7 @@ The gateway accepts a proof whose `iat` is within `DPOP_MAX_AGE` (60 s by defaul
 |---|---|---|
 | Status below 400 | none; returns `AIFResponse` | Allowed and answered by the tool server. |
 | `401` (after the retry) | `AuthenticationError` | One of checks 1 to 4 failed: mTLS certificate, DPoP proof, token introspection, or the ledger (agent not active, revoked, or no valid delegation chain). The body is `Unauthorized` and does not say which. A tool server's own `401` also lands here. |
-| `403` | `PermissionDeniedError` | The token's `client_id` does not match the agent's ledger role (binding), the path is not a valid action name, or the OPA policy denied the action (scope, parameter limits, delegation depth, chain expiry, delegator). A tool server's own `403` also lands here. The `.hint` text mentions only the policy. |
+| `403` | `PermissionDeniedError` | The token's `client_id` does not match the agent's ledger role (binding), the path is not a valid action name, or the OPA policy denied the action (scope, parameter limits, delegation depth, chain expiry, delegator). A tool server's own `403` also lands here. The `.hint` text lists these causes. |
 | `400` | `GatewayError` | The body is not a JSON object, is larger than 1 MiB, or could not be read, or the URL has a query string. |
 | `502` | `GatewayError` | Per-tool routing is on and the action has no route, or the gateway could not reach the tool server (empty body). |
 | `503` | `GatewayError` | The gateway could not sign the allow decision record, so it refused the request. |
@@ -195,7 +195,7 @@ The gateway accepts a proof whose `iat` is within `DPOP_MAX_AGE` (60 s by defaul
 | Bad certificate or key PEM | `ssl.SSLError` | Raised by the constructor. |
 | Gateway unreachable, TLS failure, timeout | `httpx` exceptions (for example `httpx.ConnectError`) | Not wrapped: catching `AIFError` does not catch them. |
 
-`GatewayError` and its subclasses carry `.status_code`, `.body` and `.hint`. Their message is `gateway returned <status>: <body>`.
+`GatewayError` and its subclasses carry `.status_code`, `.body` and `.hint`. Their message is `gateway returned <status>: <body>` (`<empty>` when the body is blank), followed by a `hint:` line for the 401 and 403 subclasses.
 
 ```python
 import httpx
@@ -302,6 +302,7 @@ python3 -m aif_client.mcp_adapter --port 8484 \
 | Other `GET` | `404 {"error": "not found"}` |
 | `POST /<tool>` without all of `X-Human-Sub`, `X-Agent-DID`, `X-Agent-Scope`, `X-Delegation-Depth`, `X-HLF-Verified` | `403 {"error": "missing required gateway header: <name>"}` |
 | `POST /<tool>` with `X-HLF-Verified` other than `true` | `403 {"error": "X-HLF-Verified must be true"}` |
+| `POST /<tool>` over TLS with a client certificate CN other than `--allowed-client-cn` | `403 {"error": "client certificate CN ... is not ..."}` |
 | `POST /<tool>` with a body that is not JSON | `400 {"error": "body must be JSON"}` |
 | MCP call raised or took longer than 30 s | `502 {"error": "downstream MCP server error: <message>"}` |
 | MCP call returned | `200 {"tool": "<tool>", "status": "executed", "result": "<text blocks joined by newlines>"}` |

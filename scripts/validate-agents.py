@@ -76,7 +76,9 @@ def _param_limit_actions(text):
     m = re.search(r"_param_limits\s*:=\s*\{", text)
     if not m:
         return set()
-    key_re = re.compile(r'"([a-z][a-z0-9_]*)"\s*:\s*\{')
+    # Action names follow the gateway's rule: letters, digits, "_" and ".",
+    # so dotted names such as k8s.get_pod_logs are checked too.
+    key_re = re.compile(r'"([A-Za-z0-9_.]+)"\s*:\s*\{')
     depth, i, actions = 1, m.end(), set()
     while i < len(text) and depth > 0:
         c = text[i]

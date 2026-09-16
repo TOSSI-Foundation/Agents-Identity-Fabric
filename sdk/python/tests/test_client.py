@@ -37,6 +37,17 @@ def test_htu_strips_query_and_fragment():
     assert _htu("https://gw:9090/a/b") == "https://gw:9090/a/b"
 
 
+def test_htu_matches_the_host_header_httpx_sends():
+    # The gateway rebuilds htu from the Host header, which httpx normalizes:
+    # lowercase host, default port dropped. The proof must use the same form.
+    assert _htu("https://Gateway.Example:443/example_tool") == "https://gateway.example/example_tool"
+    assert _htu("http://HOST:80/p") == "http://host/p"
+    assert _htu("https://[::1]:9090/a") == "https://[::1]:9090/a"
+    for url in ("https://Gateway.Example:443/x", "https://localhost:9090/x", "https://[::1]:9090/x"):
+        host = httpx.Request("POST", url).headers["host"]
+        assert _htu(url) == f"https://{host}/x"
+
+
 def test_post_sends_bearer_and_dpop_and_json(agent_bundle):
     agent = AIFAgent.from_env(str(agent_bundle))
     seen = {}

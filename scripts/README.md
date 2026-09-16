@@ -46,7 +46,7 @@ flowchart TB
 | File | Purpose | How to run | Prerequisites | Side effects | Re-run |
 |---|---|---|---|---|---|
 | [`install-prereqs.sh`](install-prereqs.sh) | Check and install Docker, Docker Compose, Go, git, curl, jq, OPA, Fabric binaries | `make setup`; `make check-prereqs` (`--check`, read-only) | sudo for installs | Installs packages, Go under `/usr/local`, OPA to `/usr/local/bin/opa`, Fabric binaries to `~/fabric-tools`, edits shell rc files; reads `network/VERSIONS.md` and `gateway/go.mod`. No checksum verification of downloads | Yes |
-| [`configure-secrets.sh`](configure-secrets.sh) | Interactive `.env` setup | `make setup` or `bash scripts/configure-secrets.sh` | openssl, git, a terminal | Writes `oauth/.env`, `identity-service/.env` (0600) after asking; refuses a path that is not gitignored; shows `gateway/.env` masked | Yes, but see [Rotate secrets](#rotate-secrets) |
+| [`configure-secrets.sh`](configure-secrets.sh) | Interactive `.env` setup | `make setup` or `bash scripts/configure-secrets.sh` | openssl, git, a terminal | Writes missing `oauth/.env` and `identity-service/.env` (0600) directly and asks before overwriting an existing one; refuses a path that is not gitignored; shows `gateway/.env` masked | Yes, but see [Rotate secrets](#rotate-secrets) |
 | [`gen-secrets.sh`](gen-secrets.sh) | Non-interactive secrets and dev TLS | `make app-up` | openssl; Docker for the key group change | Creates missing `.env` files and TLS directories, see [Secret generation](#secret-generation) | Yes, never overwrites |
 | [`gen-gateway-secret.sh`](gen-gateway-secret.sh) | Read the `gateway-introspect` secret from Keycloak | `make app-up` | Running `keycloak` container, `oauth/.env`, curl | Rewrites `gateway/.env` (0600); may regenerate the secret in Keycloak if it is the placeholder | Yes |
 | [`gen-server-cert.sh`](gen-server-cert.sh) | Self-signed server cert for your own tool server | `scripts/gen-server-cert.sh <CN> <output-dir> [extra IP or host ...]` | openssl | Writes `<output-dir>/server.crt`, `server.key` (key 0644); prints `DOWNSTREAM_CA=<output-dir>/server.crt` | Yes, keeps an existing cert |
@@ -82,7 +82,7 @@ flowchart TB
 | `oauth/.env` | `KEYCLOAK_ADMIN=admin`, `KEYCLOAK_ADMIN_PASSWORD=<random>` | 0600 | the file exists |
 | `identity-service/.env` | `WALLET_PASSPHRASE=<random>` | 0600 | the file exists |
 | `gateway/tls/server.crt`, `server.key` | Self-signed P-256, CN `gateway-dev`, SAN `DNS:localhost`, `IP:127.0.0.1` and the first address from `hostname -I`, 365 days | key 0640, group 65532 (the gateway image's user) | both files exist |
-| `mcp-demo/tls/server.crt`, `server.key` | Self-signed P-256, CN `mcp-demo`, SAN `DNS:mcp-demo`, `DNS:localhost`, `IP:127.0.0.1`, 365 days | key 0644 | both files exist |
+| `mcp-demo/tls/server.crt`, `server.key` | Self-signed P-256, CN `mcp-demo`, SAN `DNS:mcp-demo`, `DNS:localhost`, `IP:127.0.0.1`, 365 days | key 0600 | both files exist |
 | `identity-service/tls/client-ca.crt`, `client-ca.key` | Development CA, CN `identity-service-dev-ca`, 365 days | key 0600 | `server.crt` and `client.crt` exist |
 | `identity-service/tls/server.crt`, `server.key` | CN `identity-service`, SAN `DNS:identity-service`, `DNS:localhost`, `IP:127.0.0.1`, server auth | key 0600 | same |
 | `identity-service/tls/client.crt`, `client.key` | CN `system-provisioner`, client auth; used by `aif`, `provision-agents`, `provision.sh`, `measure-revocation.sh`, the e2e test, the load test | key 0600 | same |

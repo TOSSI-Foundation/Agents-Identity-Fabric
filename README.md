@@ -8,31 +8,38 @@ This repository is a working development stack. Read [Before production](#before
 
 ## How it fits together
 
+Each request, in order. Checks 1 to 5 are the gateway's checks:
+
 ```mermaid
 flowchart LR
-    subgraph agentside["Agent side"]
-        AG["Agent code<br/>with the AIF SDK"]
-    end
-    subgraph aif["AIF"]
-        GW["gateway<br/>5 checks + gates"]
-        KC["Keycloak<br/>realm agent-identity"]
-        LED["Fabric ledger<br/>3 organizations"]
-        IDS["identity-service<br/>control plane"]
-        CLI["aif CLI /<br/>provision-agents"]
-    end
+    AG["Agent code<br/>with the AIF SDK"]
+    KC["Keycloak"]
+    GW["gateway"]
+    LED["Fabric ledger<br/>3 organizations"]
     TS["Tool server<br/>(mcp-demo or yours)"]
 
-    AG -- "token request with DPoP proof" --> KC
-    AG -- "mTLS + DPoP + token" --> GW
-    GW -- "check 3: introspection" --> KC
-    GW -- "check 4: status and chain" --> LED
-    GW -- "mTLS, verified identity headers" --> TS
-    CLI -- "enroll, delegate, revoke" --> IDS
-    IDS -- "certificates and ledger writes" --> LED
-    CLI -- "agent clients and scopes" --> KC
+    AG -- "(1) token request with DPoP proof<br/>(only when no valid token is cached)" --> KC
+    AG -- "(2) call with client certificate, DPoP proof, token<br/>(check 1 mTLS, check 2 DPoP)" --> GW
+    GW -- "(3) introspect the token (check 3)" --> KC
+    GW -- "(4) agent status and delegation chain (check 4)" --> LED
+    GW -- "(5) policy inside the gateway (check 5),<br/>then forward over mTLS with identity headers" --> TS
 ```
 
-Provisioning is not on the request path: the `aif` CLI (or `make provision`) creates each agent's certificate, ledger record, delegation and Keycloak client once, and writes a credential bundle the SDK reads.
+Provisioning happens once per agent and is not on the request path:
+
+```mermaid
+flowchart LR
+    CLI["aif CLI or<br/>make provision"]
+    IDS["identity-service"]
+    LED2["Fabric CA and ledger"]
+    KC2["Keycloak"]
+    BUN["agents/provisioned/NAME/<br/>credential bundle"]
+
+    CLI -- "(A) enroll agent, record delegation" --> IDS
+    IDS -- "(B) certificate and ledger writes" --> LED2
+    CLI -- "(C) OAuth client and scopes" --> KC2
+    CLI -- "(D) write agent.crt, agent.key, agent.env" --> BUN
+```
 
 The gateway runs these stages in order and stops at the first failure:
 
@@ -64,10 +71,10 @@ This path brings the stack up on one Linux machine and makes one authorized call
   sudo usermod -aG docker "$USER"   # then log out and back in
   ```
 
-- `git`, `make`, `sudo`.
+- `git`, `make`, `sudo`, `openssl`.
 - Python 3.10 or newer with `venv`, for the SDK.
 
-`make setup` checks and installs the rest (Go, `jq`, `curl`, OPA, and the Fabric `fabric-ca-client` and `configtxgen` binaries), then asks about secrets. `make check-prereqs` only checks. Open a new shell afterwards so the newly installed Go is on your `PATH`.
+`make setup` checks and installs the rest (Go, `jq`, `curl`, OPA, and the Fabric `fabric-ca-client` and `configtxgen` binaries), then asks about secrets. `make check-prereqs` only checks. Open a new login shell afterwards (or run `source /etc/profile.d/golang.sh`) so the newly installed Go is on your `PATH`.
 
 ```bash
 git clone <repository-url> AIF && cd AIF
@@ -115,7 +122,7 @@ A `200` with `agent_did`, `delegation_depth` and `hlf_verified` in the body mean
 make e2e
 ```
 
-This live test enrolls three fixture agents and expects `200`, a `403` from policy and a `401` for a revoked agent. It needs three exported client secrets first; [`tests/README.md`](tests/README.md) shows the two commands.
+This live test enrolls three fixture agents and expects `200`, a `403` from policy and a `401` for a revoked agent. It needs three exported client secrets first; [`docs/QUICKSTART.md`](docs/QUICKSTART.md#step-7-run-the-end-to-end-test) shows the two commands.
 
 ### 6. Stop
 
@@ -124,7 +131,7 @@ make down
 ```
 
 > [!CAUTION]
-> `make down` removes every `dev-peer*` chaincode image on the host, not only this project's, and `make clean` / `make clean-hard` delete volumes named `network_*`. On a machine that runs another Fabric network, read [`scripts/README.md`](scripts/README.md) first.
+> `make down` removes every `dev-peer*` chaincode image on the host, not only this project's, and `make clean` / `make clean-hard` delete volumes named `network_ca_*`, `network_orderer.*` and `network_peer0.*`. On a machine that runs another Fabric network, read [`scripts/README.md`](scripts/README.md) first.
 
 ## Repository map
 

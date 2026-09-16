@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------------
 # Self-bootstrap the pre-Keycloak secrets for `make up`.
 #
-# Generates (only if missing — never overwrites an existing file):
+# Generates (only if missing; never overwrites an existing file):
 #   - oauth/.env             : KEYCLOAK_ADMIN + KEYCLOAK_ADMIN_PASSWORD (strong random)
 #   - identity-service/.env  : WALLET_PASSPHRASE (strong random)
 #
@@ -16,6 +16,13 @@
 #   - Generated secret values are NEVER echoed to stdout or any log.
 #   - Files are written with 0600 perms.
 #   - Both files are gitignored (.env pattern); verified at runtime.
+#
+# Rotating a value: delete the file and run `make app-up` again. Two effects to
+# plan for: a new KEYCLOAK_ADMIN_PASSWORD does not change the password stored in
+# an existing Keycloak volume, and a new WALLET_PASSPHRASE makes existing wallet
+# files under identity-service/wallet unreadable. The TLS material generated
+# further down follows the same only-if-missing rule, and its dev certificates
+# are valid for 365 days: delete the directory to get new ones.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -103,7 +110,7 @@ fi
 # gateway/tls/  — dev server TLS cert (self-signed, P-256)
 # The gateway needs a real TLS cert to run ListenAndServeTLS so the e2e test
 # can do real mTLS. In dev we generate a self-signed cert. The cert is in a
-# gitignored directory; the e2e test uses E2E_INSECURE=1 to accept it.
+# gitignored directory; the e2e test and the SDKs trust gateway/tls/server.crt.
 # ---------------------------------------------------------------------------
 GATEWAY_TLS_DIR="${ROOT}/gateway/tls"
 GATEWAY_TLS_CERT="${GATEWAY_TLS_DIR}/server.crt"
@@ -172,7 +179,8 @@ else
     -subj "/CN=mcp-demo" \
     -addext "subjectAltName=DNS:mcp-demo,DNS:localhost,IP:127.0.0.1" \
     2>/dev/null
-  chmod 644 "${MCP_TLS_KEY}"
+  # mcp-demo runs as root in its container, so the private key needs no wider access.
+  chmod 600 "${MCP_TLS_KEY}"
   echo "[gen-secrets] Wrote mcp-demo/tls/server.crt + server.key."
 fi
 

@@ -7,7 +7,7 @@ name = "aif-client"
 version = "0.1.0"
 description = "Python client SDK for the Agent Identity Fabric (mTLS + OAuth2 client_credentials + DPoP)."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"  # the mcp dependency requires 3.10
 license = { text = "MIT" }
 authors = [{ name = "Agent Identity Fabric" }]
 dependencies = [

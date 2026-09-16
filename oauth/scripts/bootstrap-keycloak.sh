@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # oauth/scripts/bootstrap-keycloak.sh
 # ---------------------------------------------------------------------------
-# Post-startup Keycloak bootstrap:
-#   1. Verify the realm imported correctly.
-#   2. Idempotently create the three e2e fixture clients that
+# Post-startup Keycloak bootstrap, in six steps (numbered as the script prints them):
+#   1. Wait for Keycloak to answer on its management port.
+#   2. Log in to the master realm with the admin credentials (kcadm.sh).
+#   3. Check the agent-identity realm imported correctly, including gateway-introspect.
+#   4. Idempotently create the three e2e fixture clients that
 #      scripts/e2e_gateway_test.go authenticates as (e2e-allow, e2e-deny-scope,
-#      e2e-revoked). These are deliberately NOT declared in realm-export.json —
-#      that file only declares gateway-introspect (the client the gateway
-#      itself authenticates as for token introspection). The e2e fixtures are
-#      test-only identities, created here so `make e2e` owes nothing to any
-#      operator-authored agent.
-#   3. Print secrets for those clients for dev/local use.
+#      e2e-revoked), with their scopes and mappers. They are deliberately NOT in
+#      realm-export.json, which only declares gateway-introspect (the client the
+#      gateway authenticates as for token introspection). They are test-only
+#      identities, so `make e2e` owes nothing to any operator-authored agent.
+#   5. Print secrets and export lines for those clients (dev/local use).
+#   6. Grant realm-management roles to the gateway-introspect service account.
 #
 # IMPORTANT: This script prints client secrets (for dev/local use only).
 #            In production, secrets must be stored in a secrets manager
@@ -18,9 +20,9 @@
 #            printed to a terminal.
 #
 # Security notes:
-#   - Admin password is passed to kcadm.sh via stdin piping, never via
-#     environment variables on the docker exec command line (avoids exposure
-#     in process listing / docker inspect).
+#   - The admin password reaches the container over docker exec stdin, never on
+#     the host command line or in docker inspect. Inside the container it is
+#     passed to kcadm.sh as an argument for the length of that one call.
 #   - Admin password is NEVER printed or logged anywhere in this script.
 #   - Script aborts if run in CI (stdout captured to logs would expose secrets).
 #
@@ -143,9 +145,10 @@ echo "=== [2/6] Authenticating to Keycloak admin API ==="
 # kcadm.sh does not support --password - (stdin) natively in all versions,
 # so we use a printf pipe via docker exec stdin instead.
 #
-# The password appears ONLY in:
-#   - The parent shell's environment (ADMIN_PASS variable) — never in child args
-#   - The stdin pipe to the container — invisible to ps aux
+# The password appears in:
+#   - The parent shell's environment (ADMIN_PASS variable), never in host child args
+#   - The stdin pipe to the container, invisible to ps aux on the host
+#   - kcadm.sh's --password argument inside the container, for this one call
 printf '%s' "${ADMIN_PASS}" | docker exec -i "${KC_CONTAINER}" \
   /bin/sh -c '
     PASS=$(cat)
@@ -357,17 +360,18 @@ for ENTRY in "${E2E_SECRET_ENV_VAR[@]}"; do
 done
 
 echo ""
-echo "  To regenerate a client secret (use UUID from above):"
-echo "    docker exec -i keycloak /opt/keycloak/bin/kcadm.sh \\"
-echo "      generate-client-secret clients/<CLIENT_UUID> \\"
-echo "      -r agent-identity \\"
-echo "      --config /tmp/kcadm.config"
+echo "  To regenerate a client secret: Keycloak Admin Console (http://localhost:8080/admin),"
+echo "  realm agent-identity, Clients, <client>, Credentials, Regenerate."
+echo "  Then re-run this script to print the new value and export line."
 echo ""
 
 # ---------------------------------------------------------------------------
 # Step 6: Grant realm-management roles to gateway-introspect service account
-# Required for Check 3 (Keycloak introspection) to succeed — the introspection
-# endpoint validates the caller's realm-management permissions before responding.
+# The gateway uses gateway-introspect only to call the introspection endpoint,
+# which authenticates the client and, since Keycloak 26.6.2, requires
+# gateway-introspect in the token's audience (the gateway-audience mapper).
+# These roles go further: manage-clients lets anyone holding the gateway's
+# client secret administer this realm's clients. Review them for production.
 # ---------------------------------------------------------------------------
 echo ""
 echo "=== [6/6] Granting realm-management roles to gateway-introspect service account ==="

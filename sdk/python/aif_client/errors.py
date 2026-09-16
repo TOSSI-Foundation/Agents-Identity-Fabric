@@ -1,8 +1,10 @@
 """Exception hierarchy for the AIF client.
 
 The gateway is fail-closed and deliberately terse: checks 1-4 (mTLS, DPoP,
-token, Fabric) all return ``401 Unauthorized`` with body ``"Unauthorized"``,
-and the OPA policy check returns ``403 Forbidden`` with body ``"Forbidden"``.
+token, Fabric) all return ``401 Unauthorized``; the token-to-certificate
+binding, the action-name rule and the policy return ``403 Forbidden``; an
+unreadable body or a query string returns 400, routing or downstream failure
+502, and an unsignable decision record 503.
 The body does not name the failing check, so the SDK cannot either -- it maps
 status codes to exception types and attaches the most likely causes as a hint
 rather than pretending to know which of the four 401 checks tripped.
@@ -51,12 +53,14 @@ class AuthenticationError(GatewayError):
 
 
 class PermissionDeniedError(GatewayError):
-    """403 -- identity verified but the OPA policy denied this action/scope."""
+    """403 -- identity verified, but binding, action name, or policy refused the call."""
 
     _HINT = (
-        "403 is the OPA policy (check 5): identity is proven but the requested "
-        "action is not in the agent's granted scope, or delegation depth / chain "
-        "TTL was exceeded."
+        "403 means identity was proven but the request was refused: the action "
+        "is not in the agent's granted scope, delegation depth or chain expiry "
+        "failed the policy, the token belongs to a different agent than the "
+        "certificate, or the path is not a single action name. A 403 returned "
+        "by the tool server itself is also raised as this error."
     )
 
     def __init__(self, status_code: int, body: str) -> None:

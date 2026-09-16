@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Phase B verification against the LIVE ledger, driven through the CLI container.
+# Delegation-chain verification against the LIVE ledger, driven through the cli container.
 #
-# These are the claims the paper makes about ledger-authoritative delegation.
-# Unit tests proved them against a mock stub; this proves them against three real
-# peers with real endorsement. Every assertion here is one the paper depends on.
+# Unit tests prove these properties against a mock stub; this proves them on the
+# running network with real endorsement. Writes are endorsed by the SecurityOrg
+# and BusinessOrg peers (two of the three, which satisfies MAJORITY); with a
+# fourth organization, add its peer to invoke() below. Every run writes new,
+# random-suffixed delegation records to the ledger permanently.
 set -uo pipefail
 
 CH=agent-trust-channel
@@ -35,10 +37,10 @@ query() {
 
 # invoke_as_business <cc> <fn> <args-json-array-inner>
 # The same write as invoke(), submitted under BusinessOrg's admin identity via the
-# -e CORE_PEER_* override pattern used for the cross-peer query in Phase A. The CLI
+# -e CORE_PEER_* override pattern used for the cross-peer query below. The CLI
 # container is SecurityOrg by default, so without these four overrides there is no
 # way to prove a write is refused for the RIGHT reason: the endorsement policy also
-# refuses single-org writes (§5.5 of the paper), and both look like a failed invoke
+# refuses writes endorsed by one organization only, and both look like a failed invoke
 # from the outside. The MSP check fires inside the chaincode, so the error text is
 # what distinguishes them.
 invoke_as_business() {
@@ -72,7 +74,7 @@ FUT=$(date -u -d '+24 hours' +%Y-%m-%dT%H:%M:%SZ)
 ISS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 R=$RANDOM
 
-echo "── Phase B: depth is derived, not asserted ──────────────────────────"
+echo "── Delegation: depth is derived, not asserted ──────────────────────────"
 
 # Root delegation from a HUMAN → depth must be 1.
 out=$(invoke delegationchain RecordDelegation "\"d-root-$R\",\"alice@corp\",\"did:fabric:agent:A$R\",\"3\",\"read_invoices approve_payment\",\"$ISS\",\"$FUT\"")
@@ -89,20 +91,20 @@ out=$(invoke delegationchain RecordDelegation "\"d-orphan-$R\",\"did:fabric:agen
 if grep -q "holds no valid delegation" <<<"$out"; then ok "orphan parent rejected (no forged depth)"
 else bad "orphan parent must be rejected" "$(head -c 200 <<<"$out")"; fi
 
-echo "── Phase B: scope attenuation ───────────────────────────────────────"
+echo "── Delegation: scope attenuation ───────────────────────────────────────"
 
 # Child asking for MORE than the parent holds must be refused at mint.
 out=$(invoke delegationchain RecordDelegation "\"d-esc-$R\",\"did:fabric:agent:B$R\",\"did:fabric:agent:D$R\",\"3\",\"read_invoices approve_payment\",\"$ISS\",\"$FUT\"")
 if grep -q "may only attenuate" <<<"$out"; then ok "scope escalation rejected at mint"
 else bad "scope escalation must be rejected" "$(head -c 200 <<<"$out")"; fi
 
-echo "── Phase B: single active edge ──────────────────────────────────────"
+echo "── Delegation: single active edge ──────────────────────────────────────"
 
 out=$(invoke delegationchain RecordDelegation "\"d-dup-$R\",\"mallory@corp\",\"did:fabric:agent:A$R\",\"3\",\"approve_payment\",\"$ISS\",\"$FUT\"")
 if grep -q "already holds an active delegation" <<<"$out"; then ok "second active edge rejected"
 else bad "second active edge must be rejected" "$(head -c 200 <<<"$out")"; fi
 
-echo "── Phase B: ceiling inheritance ─────────────────────────────────────"
+echo "── Delegation: ceiling inheritance ─────────────────────────────────────"
 
 # B asked for maxDepth 99 but must have inherited A's ceiling of 3.
 info=$(query delegationchain GetChainInfo "\"did:fabric:agent:B$R\",\"5\"")
@@ -111,7 +113,7 @@ else bad "GetChainInfo should report depth=2" "$info"; fi
 if grep -q '"scope":\["read_invoices"\]' <<<"$info"; then ok "effective scope is the chain intersection"
 else bad "effective scope should be [read_invoices]" "$info"; fi
 
-echo "── Phase B: transitive revocation ───────────────────────────────────"
+echo "── Delegation: transitive revocation ───────────────────────────────────"
 
 before=$(query delegationchain ValidateChain "\"did:fabric:agent:B$R\",\"5\"")
 out=$(invoke delegationchain RevokeDelegation "\"d-root-$R\",\"test revocation\"")
@@ -120,7 +122,7 @@ if [[ "$before" == *true* && "$after" == *false* ]]; then
   ok "revoking the PARENT edge invalidates the child (transitive)"
 else bad "child must die when parent edge is revoked" "before=$before after=$after"; fi
 
-echo "── Phase B: mint authorization ──────────────────────────────────────"
+echo "── Delegation: mint authorization ──────────────────────────────────────"
 
 # RecordDelegation is MSP-gated like every other write. Until this check existed,
 # any organization that could write to the channel could mint a root delegation
@@ -145,7 +147,7 @@ out=$(invoke_as_security_admin revocationmgr RevokeAgent "\"did:fabric:agent:A$R
 if grep -q "only the system-provisioner identity" <<<"$out"; then ok "a SecurityOrgMSP identity without the provisioner role cannot revoke an agent"
 else bad "RevokeAgent must refuse a SecurityOrgMSP caller without the provisioner role" "$(head -c 200 <<<"$out")"; fi
 
-echo "── Phase A: determinism across endorsers ────────────────────────────"
+echo "── Determinism across endorsers ──────────────────────────────────"
 # The real test of GetTxTimestamp(): query the SAME state from two different
 # peers and require byte-identical answers. Under time.Now() each peer would
 # evaluate expiry against its own wall clock, and a chain near its expiry

@@ -7,7 +7,7 @@ Prerequisites:
   3. SDK installed:   pip install -e sdk/python
 
 Run:
-  python sdk/python/examples/python_agent.py agents/provisioned/web-searcher/agent.env search_web '{"query": "fabric ca"}'
+  python sdk/python/examples/python_agent.py agents/provisioned/my-agent/agent.env example_tool '{"note": "hello"}'
 """
 
 from __future__ import annotations
@@ -45,11 +45,10 @@ def main(argv: list[str]) -> int:
             except ValueError:
                 print(resp.text)
 
-            # These headers prove the gateway ran all five checks and attributed
-            # the call to a verified identity before the tool ever saw it.
-            for h in ("X-Agent-DID", "X-Human-Sub", "X-Agent-Scope", "X-HLF-Verified"):
-                if h in resp.headers:
-                    print(f"  {h}: {resp.headers[h]}")
+            # The gateway sets X-Agent-DID, X-Human-Sub, X-Agent-Scope and
+            # X-HLF-Verified on the request it forwards to the tool server, not on
+            # this response. The bundled mcp-demo echoes the verified identity in
+            # the JSON body printed above (agent_did, delegation_depth, hlf_verified).
         return 0
 
     except ConfigError as e:
