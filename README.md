@@ -4,6 +4,8 @@
 
 AIF puts a gateway in front of the tools your AI agents call. Every request must prove who the agent is and what it may do before the tool server sees it: a client certificate, a DPoP proof bound to the access token, a live token check with Keycloak, the agent's status and delegation chain on a Hyperledger Fabric ledger, and an OPA policy decision. Any failure refuses the request, and every decision is written as a signed record.
 
+The design is aligned with the AIMS reference model of the IETF WIMSE working group ([draft-ietf-wimse-aims-00](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/)); [Standards alignment](#standards-alignment) maps each layer.
+
 This repository is a working development stack. Read [Before production](#before-production) before running it anywhere shared.
 
 ## How it fits together
@@ -153,6 +155,67 @@ make down
 | [`tests/`](tests/README.md) | Live verification suites |
 | [`monitoring/`](monitoring/README.md) | Optional Prometheus and Grafana |
 | [`docs/`](docs/README.md) | Guides and reference documents |
+
+## Standards alignment
+
+AIF is aligned with the AIMS reference model ([draft-ietf-wimse-aims-00](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/), *AI Identity Management System*, IETF WIMSE working group, Informational, September 2026). AIMS defines no new protocol. It describes the functions an agent identity system needs as a stack (identifier, credentials, provisioning, authentication, authorization, and monitoring with remediation), with policy and compliance spanning every layer, and it points to existing standards for each: WIMSE and SPIFFE identifiers, OAuth 2.0, token introspection, the OAuth Security Best Current Practice (RFC 9700) and the Shared Signals Framework.
+
+"Aligned" here means every AIMS layer has a working AIF counterpart, as mapped below. It is not a conformance claim: the draft is at revision 00 and defines no conformance tests.
+
+The left column is the layer stack of the draft (its Figure 2), and the right column is what implements each layer in AIF:
+
+```mermaid
+flowchart LR
+    subgraph AIMS["AIMS reference model"]
+        M6["Monitoring, observability<br/>and remediation"]
+        M5["Authorization"]
+        M4["Authentication"]
+        M3["Provisioning"]
+        M2["Credentials"]
+        M1["Identifier"]
+        MP["Policy<br/>(spans all layers)"]
+        MC["Compliance<br/>(spans all layers)"]
+    end
+    subgraph AIF["AIF"]
+        F6["Signed decision record per request,<br/>revocation written to the ledger"]
+        F5["Keycloak client per agent, introspection (check 3),<br/>delegation chain (check 4), OPA (check 5)"]
+        F4["Client certificate over mTLS (check 1),<br/>DPoP proof per request (check 2)"]
+        F3["identity-service and provision-agents<br/>write the credential bundle"]
+        F2["X.509 certificate from the Fabric CA,<br/>DPoP-bound access token"]
+        F1["One DID per agent,<br/>in the certificate and on the ledger"]
+        FP["policy/gateway.rego and<br/>agent manifests, in git"]
+        FC["Ledger history and signed<br/>decision records as evidence"]
+    end
+    M6 -.- F6
+    M5 -.- F5
+    M4 -.- F4
+    M3 -.- F3
+    M2 -.- F2
+    M1 -.- F1
+    MP -.- FP
+    MC -.- FC
+```
+
+| AIMS layer | What the draft asks | What AIF does | Status |
+|---|---|---|---|
+| Identifier (§6) | Exactly one WIMSE identifier per agent: a URI naming the agent inside a trust domain. | One DID per agent, `did:fabric:agent:<uuid>`, stored on the ledger and carried in the certificate. It is unique and stable, but it has no trust-domain part, so it is not in WIMSE form. | Partial |
+| Credentials (§7) | Credentials cryptographically bound to the identifier, with an explicit expiry, preferably short-lived. Static API keys are an anti-pattern. | An X.509 certificate from the Fabric CA (valid for one year) and a 5-minute access token bound to the agent's DPoP key. The Keycloak client secret the agent uses to request tokens is static. | Partial |
+| Provisioning (§8) | Issuance at runtime with automatic rotation, and posture assessment at issuance. The LLM must never have access to credentials. | Issued once by `make provision` or `aif agent`; renewing means reprovisioning. No posture assessment. The key is used by the SDK, local proxy or MCP bridge, and the model only calls tools through them. | Partial |
+| Authentication (§9) | mTLS, or an application-layer proof such as WIMSE Proof Tokens or HTTP Message Signatures. | mTLS with the agent certificate (check 1) and a DPoP proof bound to the token on every request (check 2). DPoP is not a WIMSE Proof Token; it is one of the two sender-constraining methods RFC 9700 recommends. | Aligned |
+| Authorization (§10) | OAuth 2.0 with the agent as `client_id` and the user it acts for as `sub`; opaque tokens checked by introspection; tools do not pass the agent's token on. | One Keycloak client per agent, whose `client_id` must match the certificate's agent (403 otherwise). Introspection (check 3) and OPA policy (check 5). The owner is the root edge of the delegation chain on the ledger (check 4) instead of the token `sub`. The gateway removes `Authorization` and `DPoP` before forwarding. | Aligned |
+| Monitoring and remediation (§11) | Tamper-evident audit of every decision with listed fields; revoked authorization must not be used once revocation is signalled; Shared Signals (SSF/CAEP) for change notifications. | Every allow and deny is logged as an ECDSA-signed record with `ts`, `agent_did`, `human_sub`, `action`, `decision` and `failed_check`. Each record is signed on its own, so a deleted line goes unnoticed. Revocation is a ledger write the gateway enforces once its cache entry expires (`HLF_CACHE_TTL`, 25 s by default). No correlation ID or risk field, and no push signal. | Partial |
+| Policy (§12) | Policy as code, versioned and reviewable. | Rego in [`policy/`](policy/README.md) and YAML manifests in [`agents/`](agents/README.md). | Aligned |
+| Compliance (§13) | Audit recorded evidence against the policy. | The ledger keeps identities, delegations and revocations; the gateway emits signed decision records. No compliance reporting is built in. | Evidence only |
+
+**Where AIF goes further than the draft.** Identity, delegation and revocation records live on a Hyperledger Fabric ledger shared by three organizations, where a chaincode write needs endorsements from a majority of them, instead of in one identity provider's database. Every request is checked against the agent's delegation chain, and the policy limits its depth and expiry; the chaincode only accepts a sub-delegation whose scope is a subset of its parent's. The policy bounds individual request parameters, and a token is refused unless it belongs to the same agent as the client certificate.
+
+**Open alignment work.** Three gaps need design and chaincode work; none of them is a configuration change:
+
+1. **Short-lived certificates with automatic rotation (§7, §8).** Certificates last a year and change only through reprovisioning, which also issues a new DID. Rotating under the same DID needs a re-enrollment path in identity-service, and a registry chaincode function to replace `certHash` on the agent record, which otherwise keeps the first certificate's hash.
+2. **Posture assessment at issuance (§8).** Provisioning trusts the operator who runs it. AIMS expects evidence about the agent's runtime (for example SPIFFE workload attestation, TPM or TEE evidence) to decide whether a credential is issued and for how long. That is a new trust input to identity-service and to the ledger record.
+3. **Revocation push (§11).** The gateway sees a revocation only when its cache entry expires, and no chaincode emits events today. Closing the gap needs revocation events from the chaincode, cache eviction in the gateway on each event, and a Shared Signals (SSF/CAEP) transmitter for parties outside AIF.
+
+Smaller steps, each contained in one or two components: a WIMSE-form identifier such as `wimse://<trust-domain>/agent/<uuid>` next to the DID, Keycloak "Signed JWT" client authentication (RFC 7523) in place of the static client secret, and a request ID in the decision record. [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md#5-threats-not-addressed) covers what the current gaps allow.
 
 ## Where to go next
 

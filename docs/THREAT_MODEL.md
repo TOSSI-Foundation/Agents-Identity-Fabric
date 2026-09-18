@@ -468,6 +468,22 @@ its own cache. This describes the default trust anchor (`TRUST_ANCHOR=fabric`);
 the `polled` anchor has its own staleness bound (see
 [`gateway/README.md`](../gateway/README.md)).
 
+The AIMS reference model (draft-ietf-wimse-aims-00, §11) says cached
+authorization must not be used once a revocation is signalled. AIF meets that only
+up to this cache window, because nothing pushes a revocation to the gateway; the
+[root README](../README.md#standards-alignment) lists revocation push as open
+alignment work.
+
+**Long-lived agent credentials.** A credential bundle is issued once and has no
+automatic rotation. The agent certificate is valid for one year (the Fabric CA
+default), and `AGENT_CLIENT_SECRET` in `agent.env` is a static Keycloak client
+secret. Access tokens last 5 minutes and are DPoP-bound, but the bundle can mint
+new ones for as long as it stays valid. No posture or attestation evidence about
+the agent's runtime is checked when the bundle is issued. AIMS (§7, §8) prefers
+short-lived credentials with automatic rotation and posture assessment at
+issuance; the [root README](../README.md#standards-alignment) lists both as open
+alignment work.
+
 **Semantic safety of what the agent actually asks for.** Out of scope by
 design. This is an authorization boundary (is this agent allowed to call this
 action, with these parameter bounds), not an alignment or content-safety one. An
@@ -502,6 +518,7 @@ theoretical one.
 | Direct-to-tool-server bypass | Full access to every tool the server exposes, with **no** identity attribution: no scope limit, and no trustworthy `X-Human-Sub` or `X-Agent-DID` (the tool server trusts whatever headers arrive, per §2). |
 | DPoP replay across gateway processes | One extra authenticated call per additional replica (or per gateway restart), per captured `(token, proof)` pair, until the proof's `iat` falls outside `DPoPMaxAge` (60 s default, `DPOP_MAX_AGE`, in `gateway/config.go`). Bounded, but it scales with replica count. |
 | Revocation not instantaneous | Continued access for up to ledger-commit time plus `HLF_CACHE_TTL` (25 s default) after an operator revokes an agent. Bounded, not zero, and each gateway process has its own cache window. |
+| Long-lived agent credentials | A copied bundle (`agent.key`, `agent.crt` and the client secret in `agent.env`) works from any host that can reach the gateway until an operator revokes the agent, its root delegation edge expires (`delegation_expires_hours`, 720 in the template) or the certificate expires, whichever comes first. |
 | Semantic safety out of scope | An in-scope, correctly authorized agent can still request something harmful or wrong within its limits; the gateway allows it, because authorization is not the same guarantee as safety. |
 | Compromise of any §1 trusted component | Full, targeted bypass of whatever that component backs. For example: Fabric CA compromise mints any identity; OPA bundle compromise skips Check 5 outright; system-provisioner identity compromise (including of the `gateway` or `mcp-demo` container) registers agents, reactivates registry status, mints and revokes delegation edges, and records revocations directly on the ledger, within the chaincode's invariants. It cannot remove an existing RevocationMgr record through the chaincode API. |
 | Single-instance gateway, no HA | No additional authorization bypass, but an availability risk: the one gateway process is both a single point of failure and a single target; its outage (or a targeted denial of service) denies every agent, correctly but completely. |

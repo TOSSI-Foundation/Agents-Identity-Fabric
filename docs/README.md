@@ -44,6 +44,7 @@ flowchart LR
 | Document | Covers |
 |---|---|
 | [THREAT_MODEL.md](THREAT_MODEL.md) | What AIF trusts, what it does not, the threats it addresses and those it leaves open, and the deployment assumptions behind them. |
+| [Standards alignment](../README.md#standards-alignment) | How each layer of the IETF AIMS reference model (draft-ietf-wimse-aims-00) maps to AIF, where AIF is partial, and the open alignment work. |
 
 ## Component reference
 
