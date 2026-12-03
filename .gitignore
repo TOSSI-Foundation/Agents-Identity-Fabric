@@ -69,11 +69,6 @@ softhsm/tokens/
 softhsm2.conf.local
 
 # ---------------------------------------------------------------------------
-# Claude Code local settings (machine-specific, not for sharing)
-# ---------------------------------------------------------------------------
-.claude/settings.local.json
-
-# ---------------------------------------------------------------------------
 # Secrets and environment files
 # ---------------------------------------------------------------------------
 .env
@@ -164,9 +159,7 @@ agents/provisioned/
 # ---------------------------------------------------------------------------
 # Local development files — untracked
 # ---------------------------------------------------------------------------
-.claude/
 context/
-SKILL-security-audit.md
 docs/PROJECT_LOG.md
 docs/FINAL_AUDIT_REPORT.md
 report/
