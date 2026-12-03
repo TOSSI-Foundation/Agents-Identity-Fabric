@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 //go:build e2e
 
 // Package scripts — FULL-STACK end-to-end test of the 5-check trust gateway.

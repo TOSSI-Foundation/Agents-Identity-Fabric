@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # down.sh — Stop the application-layer stack (docker-compose.yml).
 #
 # Prometheus/Grafana (the optional `monitoring` profile) get special handling:

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 ################################################################################
 # configtx.yaml: Agent Identity Fabric
 # Fabric 2.5.16 | Single-node Raft orderer (dev-only)

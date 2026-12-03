@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Minimal real MCP server (stdio) for test_mcp_adapter.py to spawn as a
 subprocess -- exercises the adapter against an actual MCP server process,
 not a mock, since spawning+talking-over-stdio is exactly the risky part.

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Test-only fixture for the params_ok/_param_within and delegation_ok
 # families of tests in pipeline_test.go. Deliberately NOT a symlink to
 # policy/gateway.rego (unlike testdata/policy/, which is): the real file

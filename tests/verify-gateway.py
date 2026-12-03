@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Integration verification through the LIVE 5-check gateway.
 
 Each case asserts an enforced pipeline property. Unit tests prove them against

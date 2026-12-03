@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Authoring rules: `agents/<name>.yaml` and `gateway.rego`
 
 The two files you write by hand, and every rule the system actually enforces

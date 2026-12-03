@@ -1,0 +1,16 @@
+TOSSI AIF (Agent Identity Fabric)
+Copyright 2026 TOSSI Foundation
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+This repository includes network/peercfg/core.yaml from Hyperledger Fabric,
+Copyright IBM Corp., licensed under the Apache License, Version 2.0; it keeps its
+original notice.
+
+Go, Python and TypeScript dependencies are declared in the go.mod, requirements and
+package.json files and are fetched at build time under their own licences (Hyperledger
+Fabric libraries: Apache-2.0).
+
+TOSSI AIF is not affiliated with or endorsed by Hyperledger, the Linux Foundation, IBM,
+Keycloak or the Open Policy Agent project. Their names are used only to describe
+interoperability.

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Agent Identity Fabric: application layer compose.
 # Prerequisites: Fabric network must be running (make fabric-up or scripts/network-up.sh)
 #

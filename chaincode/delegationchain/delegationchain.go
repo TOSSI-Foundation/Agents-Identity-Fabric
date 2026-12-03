@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // DelegationChain: the ledger is the authority of record for delegation state.
 //
 // The central invariant this contract enforces is that NO property of a delegation

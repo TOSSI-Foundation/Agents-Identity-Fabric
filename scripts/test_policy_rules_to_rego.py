@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Self-check for policy_rules_to_rego.py -- run directly, no pytest needed:
     python3 scripts/test_policy_rules_to_rego.py
 """

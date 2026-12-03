@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Second positive-path agent: a distinct identity/scope grant, used to prove
 # OPA's per-agent scope isolation and that an action absent from _param_limits
 # (params_ok) requires no parameters at all.

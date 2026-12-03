@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Shared fixtures: a real (throwaway) mTLS cert bundle + agent.env.
 
 httpx builds an SSL context at client construction when ``cert=`` is given, so

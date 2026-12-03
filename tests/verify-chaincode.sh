@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Delegation-chain verification against the LIVE ledger, driven through the cli container.
 #
 # Unit tests prove these properties against a mock stub; this proves them on the

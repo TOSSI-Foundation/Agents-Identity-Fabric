@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 .PHONY: up fabric-up app-up e2e down reset revoke-agent logs status setup check-prereqs provision provision-reprovision validate-agents clean clean-hard help monitoring-up monitoring-down aif-build
 
 # Project root

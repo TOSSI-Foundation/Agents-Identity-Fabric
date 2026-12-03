@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Deployment Guide: Putting Your Own Agents and Tools Behind the Trust Gateway
 
 This walkthrough puts your own AI agents and your own tool servers behind the Agent Identity Fabric gateway, whether you start from nothing or already have a multi-agent system. The commands use the `aif` CLI, which wraps `make` targets and a few file edits; [cmd/aif/README.md](../cmd/aif/README.md) lists what each command runs.

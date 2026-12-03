@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 //go:build oauth_test || e2e
 
 // Package scripts provides OAuth 2.0 / DPoP helpers for the Agent Identity

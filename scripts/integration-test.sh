@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # integration-test.sh — End-to-end tests for all three chaincodes on agent-trust-channel.
 # Assumes network is up, channel created, and all chaincodes installed + committed.
 # Invokes via docker exec into the CLI container.

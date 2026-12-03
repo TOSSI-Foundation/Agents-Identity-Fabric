@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Agent Manifest Format
 
 The **Agent Identity Fabric** provisions AI agents through a single YAML manifest

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // FAIL-CLOSED: any error in any check is a deny. There is no code path from
 // "I couldn't verify this" to "let it through."
 //

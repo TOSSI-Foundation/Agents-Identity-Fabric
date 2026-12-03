@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Shared helper: fixes ownership/permissions on network/organizations and
 # individual cert/key files after Fabric CA containers (running as root)
 # create them, so the non-root gateway container (group 65532) can read them.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // Command aif wraps the existing make targets and scripts in one binary.
 // It is an orchestration layer, not a reimplementation -- every subcommand
 // either shells out to something already correct and tested, or does a

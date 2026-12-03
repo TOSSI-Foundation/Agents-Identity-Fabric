@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Gateway to MCP mutual TLS
 
 Makes "the MCP tool server accepts connections only from the gateway" an **enforced

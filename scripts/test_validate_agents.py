@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Self-check for validate-agents.py's _param_limit_actions -- run directly:
     python3 scripts/test_validate_agents.py
 """

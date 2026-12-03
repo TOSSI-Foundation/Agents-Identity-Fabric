@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Auto-provisions the Prometheus datasource on Grafana startup — no manual
 # "add datasource" click-through needed.
 apiVersion: 1

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Exception hierarchy for the AIF client.
 
 The gateway is fail-closed and deliberately terse: checks 1-4 (mTLS, DPoP,

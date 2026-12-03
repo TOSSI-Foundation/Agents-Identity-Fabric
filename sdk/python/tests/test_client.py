@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """End-to-end request assembly + retry, against a mocked gateway transport.
 
 Constructs a real AIFAgent (real cert bundle from the fixture) then swaps its

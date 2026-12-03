@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """End-to-end example: call a tool through the Agent Identity Fabric gateway.
 
 Prerequisites:

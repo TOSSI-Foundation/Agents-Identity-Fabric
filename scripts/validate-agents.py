@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Cross-check manifests <-> tool routing <-> policy before you provision.
 
 Catches the class of mismatch that otherwise only surfaces at runtime as an

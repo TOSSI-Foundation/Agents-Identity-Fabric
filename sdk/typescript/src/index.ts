@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * aif-client -- TypeScript/Node SDK for the Agent Identity Fabric.
  *

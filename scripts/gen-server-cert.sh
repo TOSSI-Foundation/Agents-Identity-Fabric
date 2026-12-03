@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Generates a self-signed server cert for a downstream tool server's mTLS.
 # Usage: gen-server-cert.sh <CN> <output-dir> [extra-IP-or-host ...]
 set -euo pipefail

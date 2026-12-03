@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # oauth/scripts/bootstrap-keycloak.sh
 # ---------------------------------------------------------------------------
 # Post-startup Keycloak bootstrap, in six steps (numbered as the script prints them):

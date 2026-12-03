@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Unit tests for the stdio MCP bridge -- no live gateway needed.
 
 Covers the two behaviors that aren't obvious from reading the handler bodies:

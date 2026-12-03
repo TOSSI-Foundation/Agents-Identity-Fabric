@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 FROM golang:1.26.4-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """stdio MCP server -- lets Claude Desktop/Cursor/Continue call an agent's
 tools through the gateway, no sidecar, no port, no JSON-RPC hand-rolling.
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """End-to-end check: adapter -> real (fixture) MCP server over stdio.
 
 Spawns _fixture_mcp_server.py as an actual subprocess, not a mock -- the

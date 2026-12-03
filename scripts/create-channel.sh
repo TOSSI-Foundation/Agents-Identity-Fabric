@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # create-channel.sh — Create agent-trust-channel and join all three peers.
 # Runs via docker exec into the CLI container.
 set -euo pipefail

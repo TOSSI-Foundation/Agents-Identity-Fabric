@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // provision-agents: reads agent manifests and provisions each agent through
 // the full identity pipeline: Fabric CA X.509 cert + Keycloak OAuth2 client.
 // Writes agent.crt, agent.key (0600), agent.env, agent.json to

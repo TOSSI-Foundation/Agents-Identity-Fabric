@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # =============================================================================
 #  scripts/configure-secrets.sh  —  Agent Identity Fabric
 # =============================================================================

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """load-test-monitoring.py — generate real traffic so the Grafana dashboard
 has real data to show, instead of empty graphs.
 

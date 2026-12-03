@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Local sidecar: plain HTTP in -> mTLS + DPoP + token out.
 
 This is the cross-language bridge. Agents in *any* language (Node, Go, Rust,

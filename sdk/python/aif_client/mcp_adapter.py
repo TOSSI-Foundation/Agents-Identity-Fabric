@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Adapter: lets the gateway forward to a REAL MCP server, not just a plain
 tool server. Sits behind the gateway exactly where mcp-demo or your tool server does
 -- same REST + 5-header contract in (docs/TOOL_SERVER_SPEC.md), but instead

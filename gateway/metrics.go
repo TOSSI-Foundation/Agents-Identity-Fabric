@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // Prometheus metrics for the trust gateway. Served on a SEPARATE plain-HTTP
 // listener (metricsAddr, default :9091) — the main listener (:9090) requires
 // a client X.509 cert via RequireAndVerifyClientCert, and Prometheus has no

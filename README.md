@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Agent Identity Fabric
 
 **Cryptographic identity and authorization for AI agents.**
@@ -243,4 +246,4 @@ The shipped stack uses development defaults. Each item links to where it is conf
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+Apache License 2.0. Copyright 2026 TOSSI Foundation. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).

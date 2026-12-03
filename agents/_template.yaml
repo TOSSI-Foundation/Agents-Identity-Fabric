@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Agent Identity Fabric: agent manifest template
 #  Copy this file to agents/<your-agent-name>.yaml and edit it. Files whose name

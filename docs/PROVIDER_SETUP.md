@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Provider Setup: Connecting Agents to the Gateway
 
 After `make provision`, each agent's credentials are in

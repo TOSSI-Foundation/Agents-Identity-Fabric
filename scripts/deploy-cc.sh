@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # deploy-cc.sh: install, approve, and commit all three chaincodes via Fabric lifecycle.
 # Run once per new network. It is NOT safe to re-run against committed chaincodes:
 # approving the same sequence again fails. To upgrade deployed chaincode, raise

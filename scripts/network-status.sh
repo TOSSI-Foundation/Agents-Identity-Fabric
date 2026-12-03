@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # network-status.sh — Check health of Agent Identity Fabric containers.
 # Exits 0 if everything is running, 1 if anything is down.
 set -euo pipefail

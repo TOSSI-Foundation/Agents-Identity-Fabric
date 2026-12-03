@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # network-down.sh — Tear down the Agent Identity Fabric network.
 # Removes all containers, volumes, generated crypto, and artifacts.
 set -euo pipefail

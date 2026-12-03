@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 /** agent.env parsing and validation. Mirrors sdk/python/tests/test_config.py. */
 
 import { test } from "node:test";

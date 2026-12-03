@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Negative-path agent: its scope grants only tools that are NOT served by
 # server_ops_app. Any call to a real ops tool (get_metrics, scale_service,
 # restart_service, ...) is out of scope and must be denied at check 5 (OPA),

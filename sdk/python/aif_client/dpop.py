@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """DPoP proof generation (RFC 9449).
 
 This module produces DPoP proof JWTs that the trust gateway

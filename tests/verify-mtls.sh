@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Gateway->MCP mutual TLS: proves the enforcement point cannot be bypassed.
 #
 # Before this existed, a container on app_net could POST to mcp-demo with forged

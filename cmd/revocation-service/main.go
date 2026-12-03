@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // revocation-service is the BASELINE trust anchor for the backend comparison: a
 // single trusted service holding agent status, polled by the gateway on an
 // interval. It is the design every competing agent-enforcement system uses, and

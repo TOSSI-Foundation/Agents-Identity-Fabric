@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # network-up.sh — Bring up the Agent Identity Fabric network
 # Uses Fabric CA (never cryptogen). Single-node Raft orderer (dev-only).
 set -euo pipefail

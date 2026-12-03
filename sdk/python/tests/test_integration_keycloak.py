@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Live integration test against a running Keycloak.
 
 Proves the single most important runtime property the offline tests cannot:

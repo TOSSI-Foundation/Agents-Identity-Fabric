@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # bootstrap-provisioner.sh — Register and enroll the system-provisioner identity
 # with SecurityOrg CA, then store cert+key in identity-service/keystore/.
 set -euo pipefail

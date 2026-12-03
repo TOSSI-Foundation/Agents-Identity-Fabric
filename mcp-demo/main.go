@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 TOSSI Foundation
+// SPDX-License-Identifier: Apache-2.0
+
 // Package main implements the MCP demo server for the Agent Identity Fabric project.
 //
 // It performs NO function of its own. Its sole job is to be a verification

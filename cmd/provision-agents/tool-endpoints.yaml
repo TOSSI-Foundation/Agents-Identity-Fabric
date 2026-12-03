@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # tool-endpoints.yaml (mounted into the gateway as /app/tool-routes.yaml)
 #
 # Two jobs: (1) provision-agents prints a "Gateway endpoints" summary from

@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Quickstart
 
 This guide takes you from a fresh clone to a provisioned agent, an allowed and a denied tool call, the end-to-end test, and a revocation drill, on the development stack that ships with this repository. It uses `make` targets throughout.

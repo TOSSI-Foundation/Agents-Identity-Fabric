@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 """Convert a policy-rules.yaml-shaped file into a policy/gateway.rego
 _param_limits block.
 

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # measure-revocation.sh — Revoke an agent and measure how long until
 # the identity-service confirms the revocation on the ledger.
 #

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
 # Points Grafana at the dashboard JSON files mounted into the container —
 # the "AIF Overview" dashboard loads automatically, no manual import.
 apiVersion: 1
