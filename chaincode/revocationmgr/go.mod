@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/chaincode/revocationmgr
+module github.com/TOSSI-Foundation/tossi-aif/chaincode/revocationmgr
 
 go 1.22
 

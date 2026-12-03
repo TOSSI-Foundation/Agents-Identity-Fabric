@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/cmd/provision-agents
+module github.com/TOSSI-Foundation/tossi-aif/cmd/provision-agents
 
 go 1.26.4
 

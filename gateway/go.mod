@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/gateway
+module github.com/TOSSI-Foundation/tossi-aif/gateway
 
 go 1.26.4
 

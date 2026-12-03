@@ -1,3 +1,3 @@
-module github.com/rudrakshrawal/agent-identity-fabric/mcp-demo
+module github.com/TOSSI-Foundation/tossi-aif/mcp-demo
 
 go 1.26.4

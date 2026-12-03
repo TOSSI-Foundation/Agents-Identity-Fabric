@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/scripts
+module github.com/TOSSI-Foundation/tossi-aif/scripts
 
 go 1.22
 

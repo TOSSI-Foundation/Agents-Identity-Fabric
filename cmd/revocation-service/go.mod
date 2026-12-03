@@ -1,3 +1,3 @@
-module github.com/rudrakshrawal/agent-identity-fabric/cmd/revocation-service
+module github.com/TOSSI-Foundation/tossi-aif/cmd/revocation-service
 
 go 1.26.4

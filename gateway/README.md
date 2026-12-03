@@ -24,7 +24,7 @@ flowchart TB
 
 | Item | Value |
 |---|---|
-| Language | Go (module `github.com/rudrakshrawal/agent-identity-fabric/gateway`, Go 1.26.4) |
+| Language | Go (module `github.com/TOSSI-Foundation/tossi-aif/gateway`, Go 1.26.4) |
 | Entry point | [`main.go`](main.go); the pipeline is `Pipeline.Run` in [`checker.go`](checker.go) |
 | Pipeline listener | `:9090`, TLS 1.3, client certificate required; routes `/` (pipeline) and `/healthz` |
 | Metrics listener | `:9091`, plain HTTP, no authentication; routes `/metrics` and `/healthz` |

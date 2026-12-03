@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/chaincode/agentregistry
+module github.com/TOSSI-Foundation/tossi-aif/chaincode/agentregistry
 
 go 1.22
 

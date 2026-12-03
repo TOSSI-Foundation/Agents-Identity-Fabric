@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/cmd/aif
+module github.com/TOSSI-Foundation/tossi-aif/cmd/aif
 
 go 1.21.0
 

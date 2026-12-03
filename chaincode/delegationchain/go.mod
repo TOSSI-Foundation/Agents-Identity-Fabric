@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/chaincode/delegationchain
+module github.com/TOSSI-Foundation/tossi-aif/chaincode/delegationchain
 
 go 1.22
 

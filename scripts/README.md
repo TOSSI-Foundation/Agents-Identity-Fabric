@@ -69,7 +69,7 @@ flowchart TB
 | [`load-test-monitoring.py`](load-test-monitoring.py) | Traffic for the Grafana dashboard | `sdk/python/.venv/bin/python scripts/load-test-monitoring.py` | Live stack, provisioned agents, Python SDK dependencies | 25 new identities per run, half revoked | Yes, adds identities |
 | [`e2e_gateway_test.go`](e2e_gateway_test.go) | `TestE2EGatewayMatrix`, live gateway test (tag `e2e`) | `make e2e` | Go, live stack, three `E2E_*_SECRET` variables | Enrolls three identities, revokes one | Yes, adds identities |
 | [`test_oauth_dpop_test.go`](test_oauth_dpop_test.go) | DPoP and token helpers for the e2e test (tags `oauth_test` or `e2e`) | Compiled with `e2e_gateway_test.go` | Go | None | n/a |
-| [`go.mod`](go.mod) | Module `github.com/rudrakshrawal/agent-identity-fabric/scripts`, `go 1.22`, `toolchain go1.24.1` | | | | |
+| [`go.mod`](go.mod) | Module `github.com/TOSSI-Foundation/tossi-aif/scripts`, `go 1.22`, `toolchain go1.24.1` | | | | |
 
 ## Secret generation
 

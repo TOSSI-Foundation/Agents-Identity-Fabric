@@ -1,4 +1,4 @@
-module github.com/rudrakshrawal/agent-identity-fabric/identity-service
+module github.com/TOSSI-Foundation/tossi-aif/identity-service
 
 go 1.26.4
 
