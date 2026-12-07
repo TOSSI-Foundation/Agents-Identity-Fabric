@@ -1,17 +1,63 @@
 <!-- SPDX-FileCopyrightText: 2026 TOSSI Foundation -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Agent Identity Fabric
+<p align="center">
+  <img src="docs/images/tossi_logo.webp" width="96" alt="TOSSI logo">
+</p>
 
-**Cryptographic identity and authorization for AI agents.**
+<h1 align="center">TOSSI Agent Identity Fabric</h1>
 
-AIF puts a gateway in front of the tools your AI agents call. Every request must prove who the agent is and what it may do before the tool server sees it: a client certificate, a DPoP proof bound to the access token, a live token check with Keycloak, the agent's status and delegation chain on a Hyperledger Fabric ledger, and an OPA policy decision. Any failure refuses the request, and every decision is written as a signed record.
+<p align="center">
+  Cryptographic identity and authorization for the AI agents of TOSSI: a gateway that checks every tool call an agent makes.
+</p>
 
-The design is aligned with the AIMS reference model of the IETF WIMSE working group ([draft-ietf-wimse-aims-00](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/)); [Standards alignment](#standards-alignment) maps each layer.
+<p align="center">
+  <a href="#getting-started"><b>Getting started</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://tossi.org/docs/">Documentation</a>
+  &nbsp;·&nbsp;
+  <a href="#standards-alignment">Standards alignment</a>
+  &nbsp;·&nbsp;
+  <a href="#build-from-source">Build from source</a>
+</p>
 
-This repository is a working development stack. Read [Before production](#before-production) before running it anywhere shared.
+## Overview
 
-## How it fits together
+TOSSI Agent Identity Fabric (AIF) puts a gateway in front of the tools that AI agents call. Every request must prove
+who the agent is and what it may do before the tool server sees it: a client certificate, a DPoP proof bound to the
+access token, a live token check with Keycloak, the agent's status and delegation chain on a Hyperledger Fabric
+ledger, and an OPA policy decision. Any failure refuses the request, and every decision is written as a signed record.
+
+The design is aligned with the AIMS reference model of the IETF WIMSE working group
+([draft-ietf-wimse-aims-00](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/)).
+[Standards alignment](#standards-alignment) maps each layer.
+
+This repository is a working development stack. Read [Before production](#before-production) before running it
+anywhere shared.
+
+| Item | Value |
+|---|---|
+| Languages | Go (gateway, identity-service, chaincode, CLI), Python and TypeScript (client SDKs), Rego (policy) |
+| Ledger | Hyperledger Fabric 2.5.16, Fabric CA 1.5.21, three organizations, one Raft orderer |
+| Identity provider | Keycloak 26.6.3 |
+| Policy engine | Open Policy Agent, embedded in the gateway |
+| Licence | Apache-2.0 |
+
+## Features
+
+| Feature | Description |
+|---|---|
+| mTLS client certificates | Each agent has an X.509 certificate from the Fabric CA, checked on every call (check 1). |
+| DPoP-bound tokens | A DPoP proof on every request, bound to the access token by `ath` (check 2). |
+| Token introspection | The gateway checks each access token live with Keycloak (check 3). |
+| Ledger identity | One DID per agent (`did:fabric:agent:<uuid>`). Agent status, delegations and revocations are kept on a Fabric ledger shared by three organizations (check 4). |
+| Delegation chains | Every request is checked against the agent's delegation chain. A sub-delegation must have a scope that is a subset of its parent's. |
+| Policy as code | An OPA policy checks scope, parameter bounds, delegation depth and expiry (check 5). |
+| Signed decision records | Every allow and deny is logged as an ECDSA-signed record. |
+| Client SDKs | Python and TypeScript SDKs, a local proxy for any language, and an MCP bridge. |
+| Monitoring | Optional Prometheus and Grafana. |
+
+## How it works
 
 Each request, in order. Checks 1 to 5 are the gateway's checks:
 
@@ -63,7 +109,17 @@ The gateway runs these stages in order and stops at the first failure:
 
 [`gateway/README.md`](gateway/README.md) explains each stage, the headers the tool server receives, and every setting.
 
-## Quick start
+The ports published by `docker-compose.yml`:
+
+| Service | Port |
+|---|---|
+| Keycloak | 8080, and 9000 for the management interface |
+| gateway (agent traffic, mTLS and DPoP) | 9090 |
+| gateway metrics | 9091, loopback only |
+| identity-service | 8082, loopback only |
+| Prometheus, Grafana (optional) | 9099 and 3000, loopback only |
+
+## Getting started
 
 This path brings the stack up on one Linux machine and makes one authorized call.
 
@@ -82,7 +138,7 @@ This path brings the stack up on one Linux machine and makes one authorized call
 `make setup` checks and installs the rest (Go, `jq`, `curl`, OPA, and the Fabric `fabric-ca-client` and `configtxgen` binaries), then asks about secrets. `make check-prereqs` only checks. Open a new login shell afterwards (or run `source /etc/profile.d/golang.sh`) so the newly installed Go is on your `PATH`.
 
 ```bash
-git clone <repository-url> AIF && cd AIF
+git clone https://github.com/TOSSI-Foundation/tossi-aif.git && cd tossi-aif
 make setup
 ```
 
@@ -138,7 +194,21 @@ make down
 > [!CAUTION]
 > `make down` removes every `dev-peer*` chaincode image on the host, not only this project's, and `make clean` / `make clean-hard` delete volumes named `network_ca_*`, `network_orderer.*` and `network_peer0.*`. On a machine that runs another Fabric network, read [`scripts/README.md`](scripts/README.md) first.
 
-## Repository map
+## Build from source
+
+`make up` builds the `identity-service`, `gateway` and `mcp-demo` images from their Dockerfiles with Docker Compose.
+Each Go component is its own module and can be built and tested on its own:
+
+```bash
+make aif-build                                       # the aif CLI, linked into /usr/local/bin
+cd gateway && go test ./...                          # gateway unit tests, no live stack needed
+cd identity-service && go test -count=1 ./...
+(cd chaincode/agentregistry && go test -count=1 ./...)   # also delegationchain and revocationmgr
+```
+
+`make help` lists every target, including `validate-agents`, `revoke-agent`, `monitoring-up` and `reset`.
+
+## Project layout
 
 | Folder | What it is |
 |---|---|
@@ -220,15 +290,6 @@ flowchart LR
 
 Smaller steps, each contained in one or two components: a WIMSE-form identifier such as `wimse://<trust-domain>/agent/<uuid>` next to the DID, Keycloak "Signed JWT" client authentication (RFC 7523) in place of the static client secret, and a request ID in the decision record. [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md#5-threats-not-addressed) covers what the current gaps allow.
 
-## Where to go next
-
-- **Run it on a shared machine or integrate your own tools:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), then [`docs/TOOL_SERVER_SPEC.md`](docs/TOOL_SERVER_SPEC.md) and [`docs/MTLS_SETUP.md`](docs/MTLS_SETUP.md).
-- **Write agents:** [`agents/README.md`](agents/README.md), [`sdk/README.md`](sdk/README.md), [`docs/PROVIDER_SETUP.md`](docs/PROVIDER_SETUP.md).
-- **Restrict what agents can do:** [`policy/README.md`](policy/README.md) and [`docs/AUTHORING_RULES.md`](docs/AUTHORING_RULES.md).
-- **Change delegation depth, cache lifetime, passwords or organizations:** the "Change it for your deployment" section of [`gateway/`](gateway/README.md), [`network/`](network/README.md), [`chaincode/`](chaincode/README.md) and [`oauth/`](oauth/README.md).
-- **Review security:** [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
-- **Contribute:** [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
 ## Before production
 
 The shipped stack uses development defaults. Each item links to where it is configured.
@@ -244,6 +305,34 @@ The shipped stack uses development defaults. Each item links to where it is conf
 
 [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) lists what AIF defends against and what it does not.
 
+## Documentation
+
+- **Run it on a shared machine or integrate your own tools:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), then [`docs/TOOL_SERVER_SPEC.md`](docs/TOOL_SERVER_SPEC.md) and [`docs/MTLS_SETUP.md`](docs/MTLS_SETUP.md).
+- **Write agents:** [`agents/README.md`](agents/README.md), [`sdk/README.md`](sdk/README.md), [`docs/PROVIDER_SETUP.md`](docs/PROVIDER_SETUP.md).
+- **Restrict what agents can do:** [`policy/README.md`](policy/README.md) and [`docs/AUTHORING_RULES.md`](docs/AUTHORING_RULES.md).
+- **Change delegation depth, cache lifetime, passwords or organizations:** the "Change it for your deployment" section of [`gateway/`](gateway/README.md), [`network/`](network/README.md), [`chaincode/`](chaincode/README.md) and [`oauth/`](oauth/README.md).
+- **Review security:** [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
+- **Contribute:** [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## License
 
-Apache License 2.0. Copyright 2026 TOSSI Foundation. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+Licensed under the Apache License, Version 2.0 (see [LICENSE](LICENSE)). Copyright 2026 TOSSI Foundation.
+`network/peercfg/core.yaml` comes from Hyperledger Fabric and keeps its original notice; see [NOTICE](NOTICE).
+Go, Python and TypeScript dependencies are fetched at build time under their own licences.
+
+## References
+
+| Project | Use in this repository | Licence |
+|---|---|---|
+| [Hyperledger Fabric](https://github.com/hyperledger/fabric) | Ledger network (peers 2.5.16, orderer, Fabric CA 1.5.21); `network/peercfg/core.yaml` is taken from it | Apache-2.0 |
+| [fabric-gateway](https://github.com/hyperledger/fabric-gateway) | Ledger client in the gateway and identity-service | Apache-2.0 |
+| [fabric-contract-api-go](https://github.com/hyperledger/fabric-contract-api-go) | The three chaincodes | Apache-2.0 |
+| [Open Policy Agent](https://github.com/open-policy-agent/opa) | Policy evaluation in the gateway (check 5) | Apache-2.0 |
+| [jwx](https://github.com/lestrrat-go/jwx) | JWT and DPoP handling in the gateway | MIT |
+| [age](https://github.com/FiloSottile/age) | Encryption of agent keys in the identity-service wallet | BSD-3-Clause |
+| [Prometheus client_golang](https://github.com/prometheus/client_golang) | Metrics of the gateway and identity-service | Apache-2.0 |
+| [gRPC-Go](https://github.com/grpc/grpc-go) | Transport to the Fabric peers | Apache-2.0 |
+| IETF draft-ietf-wimse-aims-00 | AI Identity Management System reference model (see [Standards alignment](#standards-alignment)) | Specification |
+| IETF RFC 9449 | OAuth 2.0 Demonstrating Proof of Possession (DPoP) | Specification |
+| IETF RFC 9700 | Best Current Practice for OAuth 2.0 Security | Specification |
+| IETF RFC 7662 | OAuth 2.0 Token Introspection | Specification |
