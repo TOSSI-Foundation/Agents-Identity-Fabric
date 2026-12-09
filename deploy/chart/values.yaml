@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# The chart's inputs. The playbook (roles/aif) fills every one from vars/aif.yml and the repository's own files;
+# the defaults below only make `helm template` work on its own.
+
+images:
+  pull_policy: IfNotPresent
+  gateway: docker.io/tossifoundation/aif-gateway:1.0.0
+  identity_service: docker.io/tossifoundation/aif-identity-service:1.0.0
+  mcp_demo: docker.io/tossifoundation/aif-mcp-demo:1.0.0
+  chaincode: docker.io/tossifoundation/aif-chaincode:1.0.0
+  ca: docker.io/hyperledger/fabric-ca:1.5.21
+  orderer: docker.io/hyperledger/fabric-orderer:2.5.16
+  peer: docker.io/hyperledger/fabric-peer:2.5.16
+  tools: docker.io/hyperledger/fabric-tools:2.5.16
+  keycloak: docker.io/tossifoundation/keycloak:26.6.3
+
+data_dir: /var/lib/tossi-aif/data
+chart_digest: ""         # the chart's files, hashed: a changed chart runs the setup Job again
+
+# The network of network/ (docker-compose-ca.yml, docker-compose-net.yml, configtx.yaml). In the cluster each host
+# name becomes a Service: ca.securityorg.example.com -> ca-securityorg, peer0.securityorg.example.com ->
+# peer0-securityorg, orderer.example.com -> orderer; files keep their example.com paths.
+fabric:
+  ca_admin_password: adminpw
+  provisioner_password: provisionerpw
+  channel: agent-trust-channel
+  orgs:
+    - {name: securityorg, msp: SecurityOrgMSP, ca_port: 7054, ca_ops_port: 17054, peer_port: 7051, peer_ops_port: 9444}
+    - {name: businessorg, msp: BusinessOrgMSP, ca_port: 8054, ca_ops_port: 18054, peer_port: 9051, peer_ops_port: 9445}
+    - {name: auditorg, msp: AuditOrgMSP, ca_port: 9054, ca_ops_port: 19054, peer_port: 11051, peer_ops_port: 9446}
+  chaincodes: [agentregistry, delegationchain, revocationmgr]
+  cc_version: "1.0"      # scripts/deploy-cc.sh CC_VERSION
+  cc_sequence: 1         # scripts/deploy-cc.sh CC_SEQUENCE
+  configtx: ""           # network/configtx.yaml
+
+gateway:
+  env: {}
+
+# The repository's files (oauth/realm-export.json, policy/*.rego, cmd/provision-agents/tool-endpoints.yaml)
+files:
+  realm: "{}"
+  policy: {}
+  tool_routes: ""
+
+# Made by scripts/gen-secrets.sh; the host-side tools read the same files
+secrets:
+  keycloak_env: {}       # oauth/.env
+  identity_env: {}       # identity-service/.env (WALLET_PASSPHRASE)
+  gateway_tls: {crt: "", key: ""}
+  mcp_tls: {crt: "", key: ""}
+  identity_tls: {crt: "", key: "", client_ca: ""}

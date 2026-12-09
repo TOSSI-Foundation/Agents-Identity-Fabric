@@ -1,0 +1,319 @@
+{{/*
+SPDX-FileCopyrightText: 2026 TOSSI Foundation
+SPDX-License-Identifier: Apache-2.0
+
+The application tier of docker-compose.yml: Keycloak, identity-service, gateway, mcp-demo. Keycloak, identity-service
+and the gateway run on the server's own network with compose's ports (8080/9000, 127.0.0.1:8082, 9090 and
+127.0.0.1:9091), because the host-side tools (make provision, the aif CLI, the SDK) reach them on localhost.
+mcp-demo stays inside the cluster, as in compose. roles/provision then gives Keycloak's gateway-introspect client the
+secret made here (gateway-keycloak), as scripts/gen-gateway-secret.sh does with docker exec.
+*/}}
+{{- $s := .Values.secrets }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace "gateway-keycloak" }}
+{{- $gwSecret := randAlphaNum 32 }}
+{{- if and $old $old.data }}{{ $gwSecret = index $old.data "KEYCLOAK_GATEWAY_SECRET" | b64dec }}{{ end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: keycloak-admin
+  labels: {{- include "tossi.labels" (list "keycloak" $) | nindent 4 }}
+type: Opaque
+stringData: {{- toYaml $s.keycloak_env | nindent 2 }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-keycloak
+  labels: {{- include "tossi.labels" (list "gateway" $) | nindent 4 }}
+type: Opaque
+data:
+  KEYCLOAK_GATEWAY_SECRET: {{ $gwSecret | b64enc }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: identity-service-env
+  labels: {{- include "tossi.labels" (list "identity-service" $) | nindent 4 }}
+type: Opaque
+stringData: {{- toYaml $s.identity_env | nindent 2 }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: identity-service-tls
+  labels: {{- include "tossi.labels" (list "identity-service" $) | nindent 4 }}
+type: Opaque
+stringData:
+  server.crt: {{ $s.identity_tls.crt | quote }}
+  server.key: {{ $s.identity_tls.key | quote }}
+  client-ca.crt: {{ $s.identity_tls.client_ca | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-tls
+  labels: {{- include "tossi.labels" (list "gateway" $) | nindent 4 }}
+type: Opaque
+stringData:
+  server.crt: {{ $s.gateway_tls.crt | quote }}
+  server.key: {{ $s.gateway_tls.key | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mcp-demo-tls
+  labels: {{- include "tossi.labels" (list "mcp-demo" $) | nindent 4 }}
+type: Opaque
+stringData:
+  server.crt: {{ $s.mcp_tls.crt | quote }}
+  server.key: {{ $s.mcp_tls.key | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  labels: {{- include "tossi.labels" (list "keycloak" $) | nindent 4 }}
+data:
+  realm-export.json: {{ .Values.files.realm | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-files
+  labels: {{- include "tossi.labels" (list "gateway" $) | nindent 4 }}
+data:
+  tool-routes.yaml: {{ .Values.files.tool_routes | quote }}
+  {{- range $name, $body := .Values.files.policy }}
+  {{ $name }}: {{ $body | quote }}
+  {{- end }}
+---
+# --- Keycloak (compose: keycloak) -----------------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels: {{- include "tossi.labels" (list "keycloak" $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list "keycloak" $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list "keycloak" $) | nindent 8 }}
+      annotations:
+        tossi.org/config: {{ printf "%s%s" (toJson $s.keycloak_env) .Values.files.realm | sha256sum | trunc 16 }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: keycloak
+          image: {{ .Values.images.keycloak }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          args: ["start-dev", "--import-realm"]
+          envFrom:
+            - secretRef: {name: keycloak-admin}
+          env:
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_METRICS_ENABLED, value: "true"}
+            - {name: KC_HOSTNAME, value: localhost}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+          startupProbe: {httpGet: {path: /health/started, port: 9000}, periodSeconds: 5, failureThreshold: 120}
+          readinessProbe: {httpGet: {path: /health/ready, port: 9000}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /health/live, port: 9000}, periodSeconds: 10, failureThreshold: 6}
+          volumeMounts:
+            - {name: data, mountPath: /opt/keycloak/data/h2, subPath: keycloak}
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        {{- include "tossi.dataVolume" . | nindent 8 }}
+        - name: realm
+          configMap: {name: keycloak-realm}
+---
+# --- identity-service (compose: identity-service) ----------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+  labels: {{- include "tossi.labels" (list "identity-service" $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list "identity-service" $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list "identity-service" $) | nindent 8 }}
+      annotations:
+        tossi.org/config: {{ printf "%s%s" (toJson $s.identity_env) (toJson $s.identity_tls) | sha256sum | trunc 16 }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      initContainers: {{- include "tossi.waitFor" (list $ ".network-ready") | nindent 8 }}
+      containers:
+        - name: identity-service
+          image: {{ .Values.images.identity_service }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          envFrom:
+            - secretRef: {name: identity-service-env}
+          env:
+            - {name: LISTEN_ADDR, value: "127.0.0.1:8082"}
+            - {name: KEYCLOAK_URL, value: "http://localhost:8080"}
+            - {name: PROVISIONER_CERT_PATH, value: /app/keystore/provisioner-cert.pem}
+            - {name: PROVISIONER_KEY_PATH, value: /app/keystore/provisioner-key.pem}
+            - {name: CA_URL, value: "https://ca-securityorg:7054"}
+            - {name: CA_NAME, value: ca-securityorg}
+            - {name: CA_TLS_CERT, value: /app/ca/tls-cert.pem}
+            - name: CA_ADMIN_SECRET
+              valueFrom: {secretKeyRef: {name: fabric-ca-admin, key: CA_ADMIN_PW}}
+            - {name: PEER_ENDPOINT, value: "peer0-securityorg:7051"}
+            - {name: PEER_TLS_CERT, value: /app/peer-tls/ca.crt}
+            - {name: MSP_ID, value: SecurityOrgMSP}
+            - {name: CHANNEL_NAME, value: {{ .Values.fabric.channel }}}
+            - {name: WALLET_DIR, value: /app/wallet}
+            - {name: IDENTITY_TLS_CERT, value: /app/tls/server.crt}
+            - {name: IDENTITY_TLS_KEY, value: /app/tls/server.key}
+            - {name: IDENTITY_CLIENT_CA, value: /app/tls/client-ca.crt}
+            - {name: IDENTITY_ALLOWED_CLIENT_CNS, value: system-provisioner}
+            - {name: IDENTITY_WRITE_CNS, value: system-provisioner}
+            - {name: IDENTITY_REVOKE_CNS, value: system-provisioner}
+          startupProbe: {tcpSocket: {host: 127.0.0.1, port: 8082}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {host: 127.0.0.1, port: 8082}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {tcpSocket: {host: 127.0.0.1, port: 8082}, periodSeconds: 10, failureThreshold: 6}
+          volumeMounts:
+            - {name: tls, mountPath: /app/tls, readOnly: true}
+            - {name: data, mountPath: /app/keystore, subPath: keystore, readOnly: true}
+            - {name: data, mountPath: /app/wallet, subPath: wallet}
+            - {name: data, mountPath: /app/ca, subPath: organizations/fabric-ca/securityorg, readOnly: true}
+            - {name: data, mountPath: /app/peer-tls, subPath: organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls, readOnly: true}
+      volumes:
+        {{- include "tossi.dataVolume" . | nindent 8 }}
+        - name: tls
+          secret: {secretName: identity-service-tls, defaultMode: 0400}
+---
+# --- gateway (compose: gateway) ---------------------------------------------------------------------------------
+{{- $gwEnv := dict
+  "LISTEN_ADDR" ":9090"
+  "METRICS_ADDR" "127.0.0.1:9091"
+  "DOWNSTREAM_URL" "https://mcp-demo:8181"
+  "DOWNSTREAM_CLIENT_CERT" "/app/keystore/provisioner-cert.pem"
+  "DOWNSTREAM_CLIENT_KEY" "/app/keystore/provisioner-key.pem"
+  "DOWNSTREAM_CA" "/app/mcp-ca/server.crt"
+  "TOOL_ROUTES_PATH" ""
+  "KEYCLOAK_URL" "http://localhost:8080"
+  "PEER_ENDPOINT" "peer0-securityorg:7051"
+  "GATEWAY_TLS_CERT" "/app/tls/server.crt"
+  "GATEWAY_TLS_KEY" "/app/tls/server.key"
+  "FABRIC_CA_ROOT_CERT" "/app/ca/ca-cert.pem"
+  "PROVISIONER_CERT_PATH" "/app/keystore/provisioner-cert.pem"
+  "PROVISIONER_KEY_PATH" "/app/keystore/provisioner-key.pem"
+  "PEER_TLS_CERT" "/app/peer-tls/ca.crt"
+  "OPA_BUNDLE_PATH" "/app/policy"
+  "HLF_CACHE_TTL" "25s" }}
+{{- $gwEnv = merge (deepCopy .Values.gateway.env) $gwEnv }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels: {{- include "tossi.labels" (list "gateway" $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list "gateway" $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list "gateway" $) | nindent 8 }}
+      annotations:
+        tossi.org/config: {{ printf "%s%s%s" (toJson .Values.files) (toJson $s.gateway_tls) (toJson $s.mcp_tls) | sha256sum | trunc 16 }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      hostAliases:                  # compose's extra_hosts: a downstream tool on this server
+        - {ip: 127.0.0.1, hostnames: [host.docker.internal]}
+      securityContext: {fsGroup: 65532}
+      initContainers: {{- include "tossi.waitFor" (list $ ".network-ready") | nindent 8 }}
+      containers:
+        - name: gateway
+          image: {{ .Values.images.gateway }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          env:
+            {{- range $k, $v := $gwEnv }}
+            - {name: {{ $k }}, value: {{ $v | toString | quote }}}
+            {{- end }}
+            - name: KEYCLOAK_GATEWAY_SECRET
+              valueFrom: {secretKeyRef: {name: gateway-keycloak, key: KEYCLOAK_GATEWAY_SECRET}}
+          startupProbe: {tcpSocket: {port: 9090}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {tcpSocket: {port: 9090}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {tcpSocket: {port: 9090}, periodSeconds: 10, failureThreshold: 6}
+          volumeMounts:
+            - {name: data, mountPath: /app/ca, subPath: organizations/fabric-ca/securityorg, readOnly: true}
+            - {name: data, mountPath: /app/keystore, subPath: keystore, readOnly: true}
+            - {name: data, mountPath: /app/peer-tls, subPath: organizations/peerOrganizations/securityorg.example.com/peers/peer0.securityorg.example.com/tls, readOnly: true}
+            - {name: files, mountPath: /app/policy, readOnly: true}
+            - {name: files, mountPath: /app/tool-routes.yaml, subPath: tool-routes.yaml, readOnly: true}
+            - {name: tls, mountPath: /app/tls, readOnly: true}
+            - {name: mcp-ca, mountPath: /app/mcp-ca, readOnly: true}
+      volumes:
+        {{- include "tossi.dataVolume" . | nindent 8 }}
+        - name: files
+          configMap: {name: gateway-files}
+        - name: tls
+          secret: {secretName: gateway-tls, defaultMode: 0440}
+        - name: mcp-ca
+          secret: {secretName: mcp-demo-tls, items: [{key: server.crt, path: server.crt}]}
+---
+# --- mcp-demo (compose: mcp-demo) -------------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-demo
+  labels: {{- include "tossi.labels" (list "mcp-demo" $) | nindent 4 }}
+spec:
+  selector: {{- include "tossi.selector" (list "mcp-demo" $) | nindent 4 }}
+  ports:
+    - {name: https, port: 8181}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-demo
+  labels: {{- include "tossi.labels" (list "mcp-demo" $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list "mcp-demo" $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list "mcp-demo" $) | nindent 8 }}
+      annotations:
+        tossi.org/config: {{ toJson $s.mcp_tls | sha256sum | trunc 16 }}
+    spec:
+      initContainers: {{- include "tossi.waitFor" (list $ ".network-ready") | nindent 8 }}
+      containers:
+        - name: mcp-demo
+          image: {{ .Values.images.mcp_demo }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          env:
+            - {name: MCP_LISTEN_ADDR, value: ":8181"}
+            - {name: MCP_TLS_CERT, value: /app/tls/server.crt}
+            - {name: MCP_TLS_KEY, value: /app/tls/server.key}
+            - {name: MCP_CLIENT_CA, value: /app/ca/ca-cert.pem}
+            - {name: MCP_ALLOWED_CLIENT_CN, value: system-provisioner}
+            - {name: MCP_HEALTH_CERT, value: /app/keystore/provisioner-cert.pem}
+            - {name: MCP_HEALTH_KEY, value: /app/keystore/provisioner-key.pem}
+          ports:
+            - {name: https, containerPort: 8181}
+          startupProbe: {exec: {command: ["/mcp-demo", "-healthcheck"]}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {exec: {command: ["/mcp-demo", "-healthcheck"]}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {exec: {command: ["/mcp-demo", "-healthcheck"]}, periodSeconds: 30, failureThreshold: 3}
+          volumeMounts:
+            - {name: tls, mountPath: /app/tls, readOnly: true}
+            - {name: data, mountPath: /app/ca, subPath: organizations/fabric-ca/securityorg, readOnly: true}
+            - {name: data, mountPath: /app/keystore, subPath: keystore, readOnly: true}
+      volumes:
+        {{- include "tossi.dataVolume" . | nindent 8 }}
+        - name: tls
+          secret: {secretName: mcp-demo-tls, defaultMode: 0400}

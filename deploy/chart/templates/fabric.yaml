@@ -1,0 +1,205 @@
+{{/*
+SPDX-FileCopyrightText: 2026 TOSSI Foundation
+SPDX-License-Identifier: Apache-2.0
+
+The Fabric network of network/: three CAs, the orderer and three peers (fabric-setup.yaml makes their identities, the
+genesis block, the channel and the chaincode definitions). Everything lives in the data folder on the server; each node
+mounts the same files its compose service mounts.
+*/}}
+{{- $f := .Values.fabric }}
+{{- $configtx := regexReplaceAll "(Host: |- )orderer\\.example\\.com" $f.configtx "${1}orderer" }}
+{{- $configtx = regexReplaceAll "Host: peer0\\.(\\w+)\\.example\\.com" $configtx "Host: peer0-${1}" }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fabric-ca-admin
+  labels: {{- include "tossi.labels" (list "fabric" $) | nindent 4 }}
+type: Opaque
+stringData:
+  CA_ADMIN_PW: {{ $f.ca_admin_password | quote }}
+  PROVISIONER_PW: {{ $f.provisioner_password | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fabric-setup
+  labels: {{- include "tossi.labels" (list "fabric-setup" $) | nindent 4 }}
+data:
+  configtx.yaml: {{ $configtx | quote }}
+{{- range $f.orgs }}
+{{- $ca := printf "ca-%s" .name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $ca }}
+  labels: {{- include "tossi.labels" (list $ca $) | nindent 4 }}
+spec:
+  selector: {{- include "tossi.selector" (list $ca $) | nindent 4 }}
+  ports:
+    - {name: ca, port: {{ .ca_port }}}
+    - {name: operations, port: {{ .ca_ops_port }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $ca }}
+  labels: {{- include "tossi.labels" (list $ca $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list $ca $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list $ca $) | nindent 8 }}
+    spec:
+      containers:
+        - name: ca
+          image: {{ $.Values.images.ca }}
+          imagePullPolicy: {{ $.Values.images.pull_policy }}
+          command: ["sh", "-c", "exec fabric-ca-server start -b \"admin:${CA_ADMIN_PW}\" -d"]
+          env:
+            - {name: FABRIC_CA_HOME, value: /etc/hyperledger/fabric-ca-server}
+            - {name: FABRIC_CA_SERVER_CA_NAME, value: {{ $ca }}}
+            - {name: FABRIC_CA_SERVER_TLS_ENABLED, value: "true"}
+            - {name: FABRIC_CA_SERVER_PORT, value: {{ .ca_port | quote }}}
+            - {name: FABRIC_CA_SERVER_CSR_HOSTS, value: "{{ $ca }},ca.{{ .name }}.example.com,ca_{{ .name }},localhost,127.0.0.1"}
+            - {name: FABRIC_CA_SERVER_OPERATIONS_LISTENADDRESS, value: "0.0.0.0:{{ .ca_ops_port }}"}
+            - name: CA_ADMIN_PW
+              valueFrom: {secretKeyRef: {name: fabric-ca-admin, key: CA_ADMIN_PW}}
+          ports:
+            - {name: ca, containerPort: {{ .ca_port }}}
+            - {name: operations, containerPort: {{ .ca_ops_port }}}
+          {{- include "tossi.tcpProbes" .ca_port | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /etc/hyperledger/fabric-ca-server, subPath: organizations/fabric-ca/{{ .name }}}
+      volumes: {{- include "tossi.dataVolume" $ | nindent 8 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orderer
+  labels: {{- include "tossi.labels" (list "orderer" $) | nindent 4 }}
+spec:
+  selector: {{- include "tossi.selector" (list "orderer" $) | nindent 4 }}
+  ports:
+    - {name: orderer, port: 7050}
+    - {name: operations, port: 9443}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orderer
+  labels: {{- include "tossi.labels" (list "orderer" $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list "orderer" $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list "orderer" $) | nindent 8 }}
+    spec:
+      initContainers: {{- include "tossi.waitFor" (list $ ".crypto-done") | nindent 8 }}
+      containers:
+        - name: orderer
+          image: {{ .Values.images.orderer }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          workingDir: /root
+          command: ["orderer"]
+          env:
+            - {name: FABRIC_LOGGING_SPEC, value: INFO}
+            - {name: ORDERER_GENERAL_LISTENADDRESS, value: 0.0.0.0}
+            - {name: ORDERER_GENERAL_LISTENPORT, value: "7050"}
+            - {name: ORDERER_GENERAL_LOCALMSPID, value: OrdererMSP}
+            - {name: ORDERER_GENERAL_LOCALMSPDIR, value: /var/hyperledger/orderer/msp}
+            - {name: ORDERER_GENERAL_TLS_ENABLED, value: "true"}
+            - {name: ORDERER_GENERAL_TLS_PRIVATEKEY, value: /var/hyperledger/orderer/tls/server.key}
+            - {name: ORDERER_GENERAL_TLS_CERTIFICATE, value: /var/hyperledger/orderer/tls/server.crt}
+            - {name: ORDERER_GENERAL_TLS_ROOTCAS, value: "[/var/hyperledger/orderer/tls/ca.crt]"}
+            - {name: ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE, value: /var/hyperledger/orderer/tls/server.crt}
+            - {name: ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY, value: /var/hyperledger/orderer/tls/server.key}
+            - {name: ORDERER_GENERAL_CLUSTER_ROOTCAS, value: "[/var/hyperledger/orderer/tls/ca.crt]"}
+            - {name: ORDERER_GENERAL_BOOTSTRAPMETHOD, value: file}
+            - {name: ORDERER_GENERAL_BOOTSTRAPFILE, value: /var/hyperledger/orderer/orderer.genesis.block}
+            # The pod IP, as compose binds the container IP: the admin server holds 127.0.0.1:9443
+            - name: POD_IP
+              valueFrom: {fieldRef: {fieldPath: status.podIP}}
+            - {name: ORDERER_OPERATIONS_LISTENADDRESS, value: "$(POD_IP):9443"}
+            - {name: ORDERER_METRICS_PROVIDER, value: prometheus}
+          ports:
+            - {name: orderer, containerPort: 7050}
+            - {name: operations, containerPort: 9443}
+          {{- include "tossi.tcpProbes" 7050 | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/hyperledger/orderer/orderer.genesis.block, subPath: artifacts/genesis.block}
+            - {name: data, mountPath: /var/hyperledger/orderer/msp, subPath: organizations/ordererOrganizations/example.com/orderers/orderer.example.com/msp}
+            - {name: data, mountPath: /var/hyperledger/orderer/tls, subPath: organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls}
+            - {name: data, mountPath: /var/hyperledger/production/orderer, subPath: orderer}
+      volumes: {{- include "tossi.dataVolume" $ | nindent 8 }}
+{{- range $f.orgs }}
+{{- $peer := printf "peer0-%s" .name }}
+{{- $node := printf "organizations/peerOrganizations/%s.example.com/peers/peer0.%s.example.com" .name .name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $peer }}
+  labels: {{- include "tossi.labels" (list $peer $) | nindent 4 }}
+spec:
+  selector: {{- include "tossi.selector" (list $peer $) | nindent 4 }}
+  ports:
+    - {name: peer, port: {{ .peer_port }}}
+    - {name: operations, port: {{ .peer_ops_port }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $peer }}
+  labels: {{- include "tossi.labels" (list $peer $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list $peer $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list $peer $) | nindent 8 }}
+    spec:
+      initContainers: {{- include "tossi.waitFor" (list $ ".crypto-done") | nindent 8 }}
+      containers:
+        - name: peer
+          image: {{ $.Values.images.peer }}
+          imagePullPolicy: {{ $.Values.images.pull_policy }}
+          workingDir: /root
+          command: ["peer", "node", "start"]
+          env:
+            - {name: FABRIC_LOGGING_SPEC, value: INFO}
+            - {name: CORE_PEER_ID, value: peer0.{{ .name }}.example.com}
+            - {name: CORE_PEER_ADDRESS, value: "{{ $peer }}:{{ .peer_port }}"}
+            - {name: CORE_PEER_LISTENADDRESS, value: "0.0.0.0:{{ .peer_port }}"}
+            - {name: CORE_PEER_CHAINCODELISTENADDRESS, value: "0.0.0.0:{{ add .peer_port 1 }}"}
+            - {name: CORE_PEER_GOSSIP_BOOTSTRAP, value: "{{ $peer }}:{{ .peer_port }}"}
+            - {name: CORE_PEER_GOSSIP_EXTERNALENDPOINT, value: "{{ $peer }}:{{ .peer_port }}"}
+            - {name: CORE_PEER_LOCALMSPID, value: {{ .msp }}}
+            - {name: CORE_PEER_MSPCONFIGPATH, value: /etc/hyperledger/fabric/msp}
+            - {name: CORE_CHAINCODE_KEEPALIVE, value: "30"}
+            - {name: CORE_PEER_TLS_ENABLED, value: "true"}
+            - {name: CORE_PEER_TLS_CERT_FILE, value: /etc/hyperledger/fabric/tls/server.crt}
+            - {name: CORE_PEER_TLS_KEY_FILE, value: /etc/hyperledger/fabric/tls/server.key}
+            - {name: CORE_PEER_TLS_ROOTCERT_FILE, value: /etc/hyperledger/fabric/tls/ca.crt}
+            - {name: CORE_OPERATIONS_LISTENADDRESS, value: "0.0.0.0:{{ .peer_ops_port }}"}
+            - {name: CORE_METRICS_PROVIDER, value: prometheus}
+            - {name: CORE_LEDGER_STATE_STATEDATABASE, value: goleveldb}
+          ports:
+            - {name: peer, containerPort: {{ .peer_port }}}
+            - {name: operations, containerPort: {{ .peer_ops_port }}}
+          {{- include "tossi.tcpProbes" .peer_port | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /etc/hyperledger/fabric/msp, subPath: {{ $node }}/msp}
+            - {name: data, mountPath: /etc/hyperledger/fabric/tls, subPath: {{ $node }}/tls}
+            - {name: data, mountPath: /var/hyperledger/production, subPath: peers/{{ .name }}}
+      volumes: {{- include "tossi.dataVolume" $ | nindent 8 }}
+{{- end }}

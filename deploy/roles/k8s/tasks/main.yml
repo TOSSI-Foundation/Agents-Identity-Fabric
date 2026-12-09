@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Optional (k8s.install: true): a single-node Kubernetes on a bare Ubuntu server - containerd, kubeadm, Calico - so
+# the rest of the playbook has a cluster. Off by default: most sites bring their own.
+# A server that already runs Kubernetes (kubeadm, RKE2, K3s) is refused, never changed.
+
+- name: Versions
+  ansible.builtin.set_fact:
+    k8_minor: "v1.31"
+    k8_calico: "v3.28.2"
+    k8_helm: "v3.16.4"
+
+- name: Is a cluster already here
+  ansible.builtin.stat: {path: "{{ item }}"}
+  loop: [/etc/kubernetes/admin.conf, /etc/rancher/rke2/rke2.yaml, /etc/rancher/k3s/k3s.yaml]
+  register: k8_have
+
+- name: Already initialised by this role
+  ansible.builtin.set_fact:
+    k8_done: "{{ k8_have.results[0].stat.exists }}"
+
+- name: Not beside another distribution
+  ansible.builtin.assert:
+    that: not (k8_have.results[1].stat.exists or k8_have.results[2].stat.exists)
+    fail_msg: "this server runs RKE2/K3s: set k8s.install: false and point k8s.kubeconfig at it"
+    quiet: true
+
+- name: Kernel modules and sysctls for Kubernetes
+  become: true
+  block:
+    - name: Modules at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/tossi-aif-k8s.conf
+        content: "overlay\nbr_netfilter\n"
+        mode: "0644"
+    - name: Load them
+      ansible.builtin.command: "modprobe {{ item }}"
+      loop: [overlay, br_netfilter]
+      changed_when: false
+    - name: Sysctls
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-tossi-aif-k8s.conf
+        content: "net.bridge.bridge-nf-call-iptables = 1\nnet.bridge.bridge-nf-call-ip6tables = 1\nnet.ipv4.ip_forward = 1\n"
+        mode: "0644"
+      register: k8_sysctl
+    - name: Apply
+      ansible.builtin.command: sysctl --system
+      when: k8_sysctl.changed
+    - name: No swap now
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+    - name: No swap at boot
+      ansible.builtin.replace: {path: /etc/fstab, regexp: '^([^#].*\sswap\s.*)$', replace: '# \1'}
+
+- name: Packages
+  become: true
+  block:
+    - name: The Kubernetes package repository key
+      ansible.builtin.get_url:
+        url: "https://pkgs.k8s.io/core:/stable:/{{ k8_minor }}/deb/Release.key"
+        dest: /etc/apt/keyrings/tossi-aif-kubernetes.asc
+        mode: "0644"
+    - name: The repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/tossi-aif-kubernetes.list
+        content: "deb [signed-by=/etc/apt/keyrings/tossi-aif-kubernetes.asc] https://pkgs.k8s.io/core:/stable:/{{ k8_minor }}/deb/ /\n"
+        mode: "0644"
+    - name: containerd, kubeadm, kubelet, kubectl
+      ansible.builtin.apt:
+        name: [containerd, kubeadm, kubelet, kubectl, iptables]
+        update_cache: true
+    - name: Hold the Kubernetes versions
+      ansible.builtin.command: apt-mark hold kubeadm kubelet kubectl
+      changed_when: false
+    - name: containerd's default configuration with the systemd cgroup driver
+      ansible.builtin.shell: |
+        set -o pipefail
+        mkdir -p /etc/containerd
+        containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' > /etc/containerd/config.toml
+      args: {executable: /bin/bash, creates: /etc/containerd/config.toml}
+      register: k8_ctd
+    - name: Restart containerd
+      ansible.builtin.systemd: {name: containerd, state: restarted, enabled: true}
+      when: k8_ctd.changed
+
+- name: The cluster
+  become: true
+  when: not k8_done
+  block:
+    - name: kubeadm init
+      ansible.builtin.command: "kubeadm init --pod-network-cidr={{ k8s.pod_cidr }}"
+    - name: The control-plane node also runs workloads
+      ansible.builtin.command: >-
+        kubectl --kubeconfig /etc/kubernetes/admin.conf taint nodes --all node-role.kubernetes.io/control-plane-
+      failed_when: false
+
+- name: Kubeconfig for this user
+  become: true
+  ansible.builtin.copy:
+    src: /etc/kubernetes/admin.conf
+    dest: "{{ tc_kubeconfig }}"
+    remote_src: true
+    owner: "{{ ansible_user_id }}"
+    mode: "0600"
+
+- name: Calico's manifest
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/projectcalico/calico/{{ k8_calico }}/manifests/calico.yaml"
+    dest: /var/tmp/tossi-aif-calico.yaml
+    mode: "0644"
+
+- name: Calico's pool is the cluster's pod network
+  ansible.builtin.replace:
+    path: /var/tmp/tossi-aif-calico.yaml
+    regexp: '# - name: CALICO_IPV4POOL_CIDR\n(\s+)#   value: "[0-9./]+"'
+    replace: '- name: CALICO_IPV4POOL_CIDR\n\1  value: "{{ k8s.pod_cidr }}"'
+
+- name: Calico
+  ansible.builtin.command: "{{ tc_kubectl }} apply -f /var/tmp/tossi-aif-calico.yaml"
+  register: k8_calico_out
+  changed_when: "'created' in k8_calico_out.stdout or 'configured' in k8_calico_out.stdout"
+
+- name: Helm
+  become: true
+  ansible.builtin.unarchive:
+    src: "https://get.helm.sh/helm-{{ k8_helm }}-linux-amd64.tar.gz"
+    dest: /usr/local/bin
+    remote_src: true
+    extra_opts: [--strip-components=1, linux-amd64/helm]
+    creates: /usr/local/bin/helm
+
+- name: The node is Ready
+  ansible.builtin.command: "{{ tc_kubectl }} wait --for=condition=Ready node --all --timeout=600s"
+  changed_when: false

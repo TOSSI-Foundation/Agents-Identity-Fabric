@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Undo roles/k8s (only runs with k8s.install: true): kubeadm reset and its files. Packages stay installed.
+- name: kubeadm reset
+  ansible.builtin.command: kubeadm reset -f
+  become: true
+  register: k8_reset
+  changed_when: k8_reset.rc == 0
+  failed_when: false
+
+- name: Its files
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  become: true
+  loop: [/etc/cni/net.d, /etc/modules-load.d/tossi-aif-k8s.conf, /etc/sysctl.d/90-tossi-aif-k8s.conf, "{{ tc_kubeconfig }}"]

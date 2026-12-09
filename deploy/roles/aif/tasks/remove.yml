@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Undo roles/aif: the release, everything left in its namespace, the namespace, and (remove.data) the data folder.
+# The repository's TLS material and .env files stay: they belong to the checkout (make clean removes them).
+- name: Uninstall the release
+  ansible.builtin.command: "{{ tc_helm }} -n {{ tc_ns }} uninstall {{ tc_release }} --wait --timeout 5m"
+  become: "{{ k8s.become }}"
+  register: ai_un
+  changed_when: ai_un.rc == 0
+  failed_when: ai_un.rc != 0 and 'not found' not in ai_un.stderr
+
+- name: Delete the namespace (the gateway's Keycloak secret goes with it)
+  ansible.builtin.command: "{{ tc_kubectl }} delete namespace {{ tc_ns }} --ignore-not-found --wait=true --timeout=300s"
+  become: "{{ k8s.become }}"
+  register: ai_ns
+  changed_when: "'deleted' in ai_ns.stdout"
+
+- name: Delete the data folders
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  become: true
+  loop: "{{ ([data_dir] if remove.data | bool else []) + ['/var/lib/tossi-aif/deploy'] }}"
+
+- name: The parent folder, when empty
+  ansible.builtin.command: rmdir /var/lib/tossi-aif
+  become: true
+  register: ai_rmdir
+  changed_when: ai_rmdir.rc == 0
+  failed_when: false

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: v2
+name: tossi-aif
+description: Agent Identity Fabric in one release - the Fabric network, its chaincodes, Keycloak, identity-service, gateway, mcp-demo
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

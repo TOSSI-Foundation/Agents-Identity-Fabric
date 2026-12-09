@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Can this server run Agent Identity Fabric as vars/aif.yml asks? Every check fails with what to do; nothing is changed
+# here except pulling the images.
+
+- name: Settings are complete
+  ansible.builtin.assert:
+    that:
+      - fabric.ca_admin_password | string | length > 0
+      - fabric.provisioner_password | string | length > 0
+      - data_dir is match('^/')
+    fail_msg: "vars/aif.yml is not complete: the Fabric passwords must be set and data_dir an absolute path"
+    quiet: true
+
+- name: Kubernetes answers
+  ansible.builtin.command: "{{ tc_kubectl }} get nodes -o json"
+  become: "{{ k8s.become }}"
+  register: pf_nodes
+  changed_when: false
+  failed_when: false
+
+- name: Kubernetes is reachable
+  ansible.builtin.assert:
+    that: pf_nodes.rc == 0
+    fail_msg: >-
+      kubectl cannot reach a cluster with {{ tc_kubeconfig }} ({{ pf_nodes.stderr | default('') | trim }}).
+      Set k8s.kubeconfig (and k8s.become when only root reads it), or k8s.install: true on a bare server.
+    quiet: true
+
+- name: A node is Ready
+  ansible.builtin.assert:
+    that: >-
+      (pf_nodes.stdout | from_json)['items'] | map(attribute='status.conditions') | flatten
+      | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length > 0
+    fail_msg: no Kubernetes node is Ready
+    quiet: true
+
+- name: Helm is installed
+  ansible.builtin.command: "{{ tc_helm }} version --short"
+  become: "{{ k8s.become }}"
+  register: pf_helm
+  changed_when: false
+  failed_when: pf_helm.rc != 0
+
+- name: openssl is installed (scripts/gen-secrets.sh makes the TLS material with it)
+  ansible.builtin.command: openssl version
+  changed_when: false
+
+# --- the host ports the host-side tools use (docker-compose.yml's) ------------------------------------------------
+- name: Is the stack ours already
+  ansible.builtin.command: "{{ tc_kubectl }} -n {{ tc_ns }} get deploy keycloak -o name"
+  become: "{{ k8s.become }}"
+  register: pf_ours
+  changed_when: false
+  failed_when: false
+
+- name: Listeners on Keycloak's (8080, 9000), identity-service's (8082) and the gateway's (9090, 9091) ports
+  ansible.builtin.shell: "ss -Hlnt | awk '{print $4}' | grep -E ':(8080|9000|8082|9090|9091)$' || true"
+  become: true
+  register: pf_ports
+  changed_when: false
+  when: pf_ours.rc != 0
+
+- name: The ports are free
+  ansible.builtin.assert:
+    that: pf_ports.stdout | trim | length == 0
+    fail_msg: >-
+      Something on this server holds the stack's ports ({{ pf_ports.stdout_lines | join('; ') }}): stop it (the docker
+      compose stack: make down in the repository) and run again
+    quiet: true
+  when: pf_ours.rc != 0
+
+# --- images ---------------------------------------------------------------------------------------------------------
+- name: The node's container runtime socket
+  ansible.builtin.stat: {path: "{{ item }}"}
+  loop: [/run/k3s/containerd/containerd.sock, /run/containerd/containerd.sock, /var/run/crio/crio.sock]
+  become: true
+  register: pf_sock
+
+- name: The images this deploy uses
+  ansible.builtin.set_fact:
+    pf_cri: "{{ pf_sock.results | selectattr('stat.exists') | map(attribute='item') | first | default('') }}"
+    pf_images: "{{ images | dict2items | rejectattr('key', 'equalto', 'pull_policy') | map(attribute='value') | list }}"
+
+- name: crictl on this node
+  ansible.builtin.shell: "command -v crictl || ls /var/lib/rancher/rke2/bin/crictl 2>/dev/null || true"
+  register: pf_crictl
+  changed_when: false
+
+- name: Images the node has
+  ansible.builtin.command: "{{ pf_crictl.stdout_lines | first }} --runtime-endpoint unix://{{ pf_cri }} images -o json"
+  become: true
+  register: pf_have
+  changed_when: false
+  when: pf_cri | length > 0 and pf_crictl.stdout | trim | length > 0
+
+- name: Pull the missing images onto the node (one at a time and retried, as a slow registry link times out)
+  ansible.builtin.command: "{{ pf_crictl.stdout_lines | first }} --runtime-endpoint unix://{{ pf_cri }} pull {{ item }}"
+  become: true
+  loop: >-
+    {{ pf_images | difference((pf_have.stdout | from_json).images | map(attribute='repoTags') | flatten)
+       if (pf_have.stdout | default('')) | length > 0 else [] }}
+  register: pf_pull
+  until: pf_pull.rc == 0
+  retries: 8
+  delay: 10

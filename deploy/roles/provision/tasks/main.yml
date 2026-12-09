@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Keycloak as the gateway needs it, through its admin REST API (what oauth/scripts/bootstrap-keycloak.sh step 6 and
+# scripts/gen-gateway-secret.sh do with docker exec): the realm's gateway-introspect client gets the secret the gateway
+# holds, and its service account the realm-management roles the gateway uses. Read first, write only what differs:
+# a second run writes nothing.
+
+- name: Keycloak is ready
+  ansible.builtin.uri: {url: "http://127.0.0.1:9000/health/ready"}
+  register: pv_ready
+  until: pv_ready.status == 200
+  retries: 60
+  delay: 5
+
+- name: The secret the gateway holds
+  ansible.builtin.command: >-
+    {{ tc_kubectl }} -n {{ tc_ns }} get secret gateway-keycloak -o jsonpath={.data.KEYCLOAK_GATEWAY_SECRET}
+  become: "{{ k8s.become }}"
+  register: pv_gw
+  changed_when: false
+  no_log: true
+
+- name: Sign in as Keycloak's admin (oauth/.env)
+  ansible.builtin.uri:
+    url: http://localhost:8080/realms/master/protocol/openid-connect/token
+    method: POST
+    body_format: form-urlencoded
+    body:
+      grant_type: password
+      client_id: admin-cli
+      username: "{{ pv_admin.KEYCLOAK_ADMIN }}"
+      password: "{{ pv_admin.KEYCLOAK_ADMIN_PASSWORD }}"
+  vars:
+    pv_admin: >-
+      {{ dict(lookup('file', repo_dir ~ '/oauth/.env').splitlines() | map('regex_findall', '^(\w+)=(.*)$')
+         | select | map('first') | list) }}
+  register: pv_login
+  no_log: true
+
+- name: The admin API and its token
+  ansible.builtin.set_fact:
+    pv_api: http://localhost:8080/admin/realms/agent-identity
+    pv_auth: {Authorization: "Bearer {{ pv_login.json.access_token }}"}
+  no_log: true
+
+- name: The gateway-introspect and realm-management clients
+  ansible.builtin.uri: {url: "{{ pv_api }}/clients?clientId={{ item }}", headers: "{{ pv_auth }}"}
+  loop: [gateway-introspect, realm-management]
+  register: pv_clients
+  no_log: true
+
+- name: Both are in the realm (oauth/realm-export.json)
+  ansible.builtin.assert:
+    that: pv_clients.results | map(attribute='json') | select | list | length == 2
+    fail_msg: "the realm agent-identity lacks gateway-introspect or realm-management: kubectl -n {{ tc_ns }} logs deploy/keycloak"
+    quiet: true
+
+- name: The client's secret now
+  ansible.builtin.uri: {url: "{{ pv_api }}/clients/{{ pv_gw_client.id }}/client-secret", headers: "{{ pv_auth }}"}
+  vars: {pv_gw_client: "{{ pv_clients.results[0].json[0] }}"}
+  register: pv_secret
+  no_log: true
+
+- name: The client gets the gateway's secret
+  ansible.builtin.uri:
+    url: "{{ pv_api }}/clients/{{ pv_clients.results[0].json[0].id }}"
+    method: PUT
+    headers: "{{ pv_auth }}"
+    body_format: json
+    body: "{{ pv_clients.results[0].json[0] | combine({'secret': pv_gw.stdout | b64decode}) }}"
+    status_code: [204]
+  when: pv_secret.json.value | default('') != pv_gw.stdout | b64decode
+  changed_when: true
+  no_log: true
+
+- name: The client's service account
+  ansible.builtin.uri: {url: "{{ pv_api }}/clients/{{ pv_clients.results[0].json[0].id }}/service-account-user", headers: "{{ pv_auth }}"}
+  register: pv_sa
+  no_log: true
+
+- name: The realm-management roles it has
+  ansible.builtin.uri:
+    url: "{{ pv_api }}/users/{{ pv_sa.json.id }}/role-mappings/clients/{{ pv_clients.results[1].json[0].id }}"
+    headers: "{{ pv_auth }}"
+  register: pv_has
+  no_log: true
+
+- name: The roles it needs (view-clients view-realm view-users manage-clients query-clients)
+  ansible.builtin.uri:
+    url: "{{ pv_api }}/clients/{{ pv_clients.results[1].json[0].id }}/roles/{{ item }}"
+    headers: "{{ pv_auth }}"
+  loop: "{{ ['view-clients', 'view-realm', 'view-users', 'manage-clients', 'query-clients'] | difference(pv_has.json | map(attribute='name')) }}"
+  register: pv_roles
+  no_log: true
+
+- name: Grant the missing ones
+  ansible.builtin.uri:
+    url: "{{ pv_api }}/users/{{ pv_sa.json.id }}/role-mappings/clients/{{ pv_clients.results[1].json[0].id }}"
+    method: POST
+    headers: "{{ pv_auth }}"
+    body_format: json
+    body: "{{ pv_roles.results | map(attribute='json') | list }}"
+    status_code: [204]
+  when: pv_roles.results | length > 0
+  changed_when: true
+  no_log: true

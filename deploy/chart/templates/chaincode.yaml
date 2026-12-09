@@ -1,0 +1,54 @@
+{{/*
+SPDX-FileCopyrightText: 2026 TOSSI Foundation
+SPDX-License-Identifier: Apache-2.0
+
+The chaincodes as services (chaincode-as-a-service): each runs its chaincode/<name> binary as a TLS server on 9999,
+and the peers dial cc-<name>:9999 as the package's connection.json says. The server takes the package ID the setup
+Job computed (artifacts/chaincode/<name>.id).
+*/}}
+{{- range .Values.fabric.chaincodes }}
+{{- $cc := printf "cc-%s" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $cc }}
+  labels: {{- include "tossi.labels" (list $cc $) | nindent 4 }}
+spec:
+  selector: {{- include "tossi.selector" (list $cc $) | nindent 4 }}
+  ports:
+    - {name: chaincode, port: 9999}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $cc }}
+  labels: {{- include "tossi.labels" (list $cc $) | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "tossi.selector" (list $cc $) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list $cc $) | nindent 8 }}
+    spec:
+      initContainers: {{- include "tossi.waitFor" (list $ (printf "chaincode/%s.id" .)) | nindent 8 }}
+      containers:
+        - name: chaincode
+          image: {{ $.Values.images.chaincode }}
+          imagePullPolicy: {{ $.Values.images.pull_policy }}
+          command: ["sh", "-c", "export CORE_CHAINCODE_ID_NAME=$(cat /cc/{{ . }}.id) && exec /chaincode/{{ . }}"]
+          env:
+            - {name: CHAINCODE_SERVER_ADDRESS, value: "0.0.0.0:9999"}
+            - {name: CORE_PEER_TLS_ENABLED, value: "true"}
+            - {name: CORE_TLS_CLIENT_CERT_FILE, value: /tls/server.crt}
+            - {name: CORE_TLS_CLIENT_KEY_FILE, value: /tls/server.key}
+          ports:
+            - {name: chaincode, containerPort: 9999}
+          {{- include "tossi.tcpProbes" 9999 | nindent 10 }}
+          volumeMounts:
+            - {name: data, mountPath: /cc, subPath: artifacts/chaincode, readOnly: true}
+            - {name: data, mountPath: /tls, subPath: organizations/chaincode/{{ . }}, readOnly: true}
+      volumes: {{- include "tossi.dataVolume" $ | nindent 8 }}
+{{- end }}

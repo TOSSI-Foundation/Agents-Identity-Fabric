@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Agent Identity Fabric, standalone: the whole stack on one Kubernetes cluster from vars/aif.yml.
+#   install: k8s (optional) -> preflight -> aif (chart) -> provision -> verify
+#   remove (--tags remove): aif -> k8s, in reverse
+# make install / make status / make remove run this (see Makefile)
+- name: Agent Identity Fabric
+  hosts: aif
+  gather_facts: true
+  gather_subset: [network]
+  vars_files:
+    - vars/aif.yml
+  vars:
+    deploy_dir: "{{ playbook_dir }}"
+    repo_dir: "{{ playbook_dir | dirname }}"
+  pre_tasks:
+    - name: The settings every role reads
+      ansible.builtin.import_tasks: settings.yml
+      tags: [always]
+  roles:
+    - {role: k8s, when: k8s.install | bool, tags: [install, k8s]}
+    - {role: preflight, tags: [install, preflight]}
+    - {role: aif, tags: [install, aif]}
+    - {role: provision, tags: [install, provision]}
+    - {role: verify, tags: [install, verify]}
+
+- name: Remove Agent Identity Fabric
+  hosts: aif
+  gather_facts: false
+  vars_files:
+    - vars/aif.yml
+  vars:
+    deploy_dir: "{{ playbook_dir }}"
+    repo_dir: "{{ playbook_dir | dirname }}"
+  tasks:
+    - name: This server's facts
+      ansible.builtin.setup: {gather_subset: [network]}
+      tags: [never, remove]
+    - name: The settings
+      ansible.builtin.import_tasks: settings.yml
+      tags: [never, remove]
+    - name: The stack
+      ansible.builtin.import_role: {name: aif, tasks_from: remove}
+      tags: [never, remove]
+    - name: Kubernetes (only when this deploy installed it)
+      ansible.builtin.import_role: {name: k8s, tasks_from: remove}
+      when: k8s.install | bool
+      tags: [never, remove]

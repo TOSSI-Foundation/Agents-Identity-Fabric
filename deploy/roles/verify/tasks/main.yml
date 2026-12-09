@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Is the stack up? The setup Job done (identities, channel, chaincodes committed), every workload ready, and the
+# endpoints the host-side tools use answering on localhost as with docker compose. Read-only.
+
+- name: The setup Job is complete
+  ansible.builtin.command: "{{ tc_kubectl }} -n {{ tc_ns }} wait --for=condition=Complete job --all --timeout=60s"
+  become: "{{ k8s.become }}"
+  changed_when: false
+
+- name: Every workload is available
+  ansible.builtin.command: "{{ tc_kubectl }} -n {{ tc_ns }} wait --for=condition=Available deployment --all --timeout=300s"
+  become: "{{ k8s.become }}"
+  changed_when: false
+
+- name: Keycloak is ready (http://localhost:9000/health/ready)
+  ansible.builtin.uri: {url: "http://127.0.0.1:9000/health/ready"}
+  register: ve_kc
+  retries: 12
+  delay: 5
+  until: ve_kc.status == 200
+
+- name: identity-service answers over mTLS (https://localhost:8082/health, identity-service/tls/client.*)
+  ansible.builtin.uri:
+    url: https://localhost:8082/health
+    ca_path: "{{ repo_dir }}/identity-service/tls/client-ca.crt"
+    client_cert: "{{ repo_dir }}/identity-service/tls/client.crt"
+    client_key: "{{ repo_dir }}/identity-service/tls/client.key"
+  register: ve_id
+  retries: 12
+  delay: 5
+  until: ve_id.status == 200
+
+- name: The gateway serves its metrics (http://localhost:9091/metrics)
+  ansible.builtin.uri: {url: "http://127.0.0.1:9091/metrics", return_content: false}
+  register: ve_gw
+  retries: 12
+  delay: 5
+  until: ve_gw.status == 200
+
+- name: Agent Identity Fabric is up
+  ansible.builtin.debug:
+    msg:
+      - "Fabric: 3 CAs, orderer, 3 peers on channel agent-trust-channel; chaincodes agentregistry, delegationchain, revocationmgr"
+      - "Keycloak http://localhost:8080 | identity-service https://localhost:8082 (mTLS) | gateway https://{{ tc_host_ip }}:9090"
+      - "Next, as with docker compose: make provision (in the repository)"
+      - "Logs: kubectl -n {{ tc_ns }} logs deploy/<keycloak|identity-service|gateway|mcp-demo|orderer|peer0-securityorg>"

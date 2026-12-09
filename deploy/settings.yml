@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Values derived once from vars/aif.yml and this server's facts; every role reads these.
+- name: Derive the deploy's settings
+  ansible.builtin.set_fact:
+    tc_kubeconfig: "{{ k8s.kubeconfig | regex_replace('^~', ansible_env.HOME) }}"
+    tc_ns: "{{ k8s.namespace }}"
+    tc_release: "{{ k8s.release }}"
+    tc_host_ip: "{{ ansible_default_ipv4.address | default('') }}"
+
+- name: Derive the commands
+  ansible.builtin.set_fact:
+    tc_kubectl: "kubectl --kubeconfig {{ tc_kubeconfig }}"
+    tc_helm: "helm --kubeconfig {{ tc_kubeconfig }}"

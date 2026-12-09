@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Every setting of Agent Identity Fabric on Kubernetes, with working defaults. Values marked "# CHANGE ME" are the ones
+# a real site must set (the reason is next to each). Edit this file, then run `make install` in this folder.
+#
+# What runs (the services and ports of docker-compose.yml and network/):
+#   Hyperledger Fabric: three CAs, the orderer, three peers, the three chaincodes (as services the peers dial)
+#   Keycloak :8080/:9000, identity-service 127.0.0.1:8082, gateway :9090 (metrics 127.0.0.1:9091) on the server's own
+#   network, so `make provision` and the aif CLI reach them on localhost as with docker compose; mcp-demo in the cluster
+
+# --- Kubernetes ---------------------------------------------------------------------------------------------------
+k8s:
+  install: false              # true: roles/k8s installs a single-node cluster (kubeadm, Calico) first
+  kubeconfig: ~/.kube/config  # CHANGE ME if your cluster's kubeconfig is elsewhere (RKE2: /etc/rancher/rke2/rke2.yaml)
+  become: false               # true when only root can read that kubeconfig (RKE2, K3s)
+  namespace: tossi-aif
+  release: tossi-aif
+  pod_cidr: 10.244.0.0/16     # roles/k8s only
+
+# --- images (every one can be pinned to another tag or registry) ---------------------------------------------------
+# The four images of this repository are built from its Dockerfiles (gateway/, identity-service/, mcp-demo/,
+# chaincode/) and published like every TOSSI image, e.g.
+#   docker build -t docker.io/tossifoundation/aif-gateway:1.0.0 gateway && docker push docker.io/tossifoundation/aif-gateway:1.0.0
+# CHANGE ME: pin each one with its @sha256 digest once published.
+images:
+  pull_policy: IfNotPresent
+  gateway: docker.io/tossifoundation/aif-gateway:1.0.0
+  identity_service: docker.io/tossifoundation/aif-identity-service:1.0.0
+  mcp_demo: docker.io/tossifoundation/aif-mcp-demo:1.0.0
+  chaincode: docker.io/tossifoundation/aif-chaincode:1.0.0     # agentregistry, delegationchain, revocationmgr
+  ca: docker.io/hyperledger/fabric-ca:1.5.21@sha256:45753b198d5a15ee22c3f7ddad6078ac8cf9f06c1afa18bc6b9cfb0904d33bba
+  orderer: docker.io/hyperledger/fabric-orderer:2.5.16@sha256:e322c57331d37e0a35ffae3cb3d3265a0e852211c0f801f2514cc15b964ffc93
+  peer: docker.io/hyperledger/fabric-peer:2.5.16@sha256:09ee75042de9983bfde31ca88a5bf033386351f10a990e4c48264ee50172dee0
+  tools: docker.io/hyperledger/fabric-tools:2.5.16@sha256:1d163b2513453637c2eb8ffe00bfb367f6edb2fb824604818f30646f552c9f42
+  keycloak: docker.io/tossifoundation/keycloak:26.6.3@sha256:f32c4bf7ea2b272534374985217c9c85c2345ca210c119d0faf25583fb7822a7
+
+# --- data ---------------------------------------------------------------------------------------------------------
+# On the server: the CAs, every identity, the ledgers, the provisioner's keystore, the wallet and Keycloak's database.
+# Kept across `make install`; `make remove` deletes it only with remove.data: true.
+data_dir: /var/lib/tossi-aif/data
+
+# --- Fabric -------------------------------------------------------------------------------------------------------
+fabric:
+  # each CA's bootstrap admin (and the identity-service's CA_ADMIN_SECRET). A CA reads it only when it first creates
+  # its database: change it before the first install.
+  ca_admin_password: adminpw          # CHANGE ME for a shared environment
+  provisioner_password: provisionerpw # CHANGE ME for a shared environment: the system-provisioner's enrollment secret
+
+# --- gateway ------------------------------------------------------------------------------------------------------
+# Its environment beyond the fixed paths (docker-compose.yml's ${...} settings)
+gateway:
+  env:
+    DOWNSTREAM_URL: https://mcp-demo:8181   # the MCP server the gateway forwards to
+    TOOL_ROUTES_PATH: ""                    # /app/tool-routes.yaml: routes per tool (cmd/provision-agents/tool-endpoints.yaml)
+    HLF_CACHE_TTL: 25s
+
+# --- remove -------------------------------------------------------------------------------------------------------
+remove:
+  data: false                 # true: `make remove` also deletes data_dir (every identity and ledger, for good)

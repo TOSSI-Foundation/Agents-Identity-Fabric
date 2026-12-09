@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+#
+# The chart (deploy/chart) with values from vars/aif.yml: helm upgrade --install, then wait until every pod is ready
+# and the setup Job is done. A deploy whose values and chart are the same as the running release changes nothing.
+# The TLS material and the .env files come from scripts/gen-secrets.sh, as with docker compose; it keeps what is
+# already there, so the host-side tools (make provision, the aif CLI) keep working with the same files.
+
+- name: Work folder on the server
+  ansible.builtin.file:
+    path: /var/lib/tossi-aif/deploy
+    state: directory
+    owner: "{{ omit if k8s.become | bool else ansible_user_id }}"
+    mode: "0700"
+  become: true
+
+- name: The chart on the server
+  ansible.builtin.copy:
+    src: "{{ deploy_dir }}/chart/"
+    dest: /var/lib/tossi-aif/deploy/chart/
+    owner: "{{ omit if k8s.become | bool else ansible_user_id }}"
+    mode: preserve
+  become: true
+
+- name: The chart's files, for its digest
+  ansible.builtin.find:
+    paths: "{{ deploy_dir }}/chart"
+    recurse: true
+    get_checksum: true
+  delegate_to: localhost
+  become: false
+  register: ai_chart
+
+- name: The TLS material and passwords (scripts/gen-secrets.sh, only what is missing)
+  ansible.builtin.command: bash scripts/gen-secrets.sh
+  args: {chdir: "{{ repo_dir }}"}
+  delegate_to: localhost
+  become: false
+  register: ai_secrets
+  changed_when: "'Wrote' in ai_secrets.stdout or 'Generated' in ai_secrets.stdout"
+
+- name: The repository's TLS files
+  ansible.builtin.set_fact:
+    ai_file: "{{ ai_file | default({}) | combine({item: lookup('file', repo_dir ~ '/' ~ item, rstrip=false)}) }}"
+  loop: [gateway/tls/server.crt, gateway/tls/server.key, mcp-demo/tls/server.crt, mcp-demo/tls/server.key,
+         identity-service/tls/server.crt, identity-service/tls/server.key, identity-service/tls/client-ca.crt]
+  no_log: true
+
+- name: The repository's .env files (KEY=value lines)
+  ansible.builtin.set_fact:
+    ai_env: >-
+      {{ ai_env | default({}) | combine({item: dict(lookup('file', repo_dir ~ '/' ~ item).splitlines()
+         | map('regex_findall', '^(\w+)=(.*)$') | select | map('first') | list)}) }}
+  loop: [oauth/.env, identity-service/.env]
+  no_log: true
+
+- name: The gateway's policy files (policy/*.rego)
+  ansible.builtin.set_fact:
+    ai_policy: "{{ ai_policy | default({}) | combine({item | basename: lookup('file', item, rstrip=false)}) }}"
+  loop: "{{ query('fileglob', repo_dir ~ '/policy/*.rego') }}"
+
+- name: The values the chart gets
+  ansible.builtin.set_fact:
+    ai_values:
+      images: "{{ images }}"
+      data_dir: "{{ data_dir }}"
+      fabric:
+        ca_admin_password: "{{ fabric.ca_admin_password }}"
+        provisioner_password: "{{ fabric.provisioner_password }}"
+        configtx: "{{ lookup('file', repo_dir ~ '/network/configtx.yaml', rstrip=false) }}"
+      gateway: {env: "{{ gateway.env }}"}
+      files:
+        realm: "{{ lookup('file', repo_dir ~ '/oauth/realm-export.json') }}"
+        tool_routes: "{{ lookup('file', repo_dir ~ '/cmd/provision-agents/tool-endpoints.yaml', rstrip=false) }}"
+        policy: "{{ ai_policy }}"
+      secrets:
+        keycloak_env: "{{ ai_env['oauth/.env'] }}"
+        identity_env: "{{ ai_env['identity-service/.env'] }}"
+        gateway_tls: {crt: "{{ ai_file['gateway/tls/server.crt'] }}", key: "{{ ai_file['gateway/tls/server.key'] }}"}
+        mcp_tls: {crt: "{{ ai_file['mcp-demo/tls/server.crt'] }}", key: "{{ ai_file['mcp-demo/tls/server.key'] }}"}
+        identity_tls:
+          crt: "{{ ai_file['identity-service/tls/server.crt'] }}"
+          key: "{{ ai_file['identity-service/tls/server.key'] }}"
+          client_ca: "{{ ai_file['identity-service/tls/client-ca.crt'] }}"
+      chart_digest: "{{ ai_chart.files | sort(attribute='path') | map(attribute='checksum') | join(',') | hash('sha1') }}"
+  no_log: true
+
+- name: Write the values
+  ansible.builtin.copy:
+    content: "{{ ai_values | to_nice_yaml(indent=2, width=200) }}"
+    dest: /var/lib/tossi-aif/deploy/values.yaml
+    owner: "{{ omit if k8s.become | bool else ansible_user_id }}"
+    mode: "0600"
+  become: true
+  no_log: true
+
+- name: The namespace
+  ansible.builtin.shell: >-
+    {{ tc_kubectl }} create namespace {{ tc_ns }} --dry-run=client -o yaml | {{ tc_kubectl }} apply -f -
+  become: "{{ k8s.become }}"
+  register: ai_ns
+  changed_when: "'created' in ai_ns.stdout"
+
+# --- the data folder on the host ------------------------------------------------------------------------------------
+- name: The data folder (the setup Job and the Fabric nodes write in it as root)
+  ansible.builtin.file: {path: "{{ data_dir }}", state: directory, mode: "0755"}
+  become: true
+
+- name: Keycloak's database folder (only its own user reads it)
+  ansible.builtin.file: {path: "{{ data_dir }}/keycloak", state: directory, owner: "1000", group: "0", mode: "0700"}
+  become: true
+
+# --- is anything to do ----------------------------------------------------------------------------------------------
+- name: The running release's values
+  ansible.builtin.command: "{{ tc_helm }} -n {{ tc_ns }} get values {{ tc_release }} -o json"
+  become: "{{ k8s.become }}"
+  register: ai_have
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: The running release's state
+  ansible.builtin.command: "{{ tc_helm }} -n {{ tc_ns }} status {{ tc_release }} -o json"
+  become: "{{ k8s.become }}"
+  register: ai_status
+  changed_when: false
+  failed_when: false
+
+- name: Up to date?
+  ansible.builtin.set_fact:
+    ai_same: >-
+      {{ ai_status.rc == 0 and (ai_status.stdout | from_json).info.status == 'deployed'
+         and ai_have.rc == 0 and (ai_have.stdout | from_json | to_json(sort_keys=true)) == (ai_values | to_json(sort_keys=true)) }}
+  no_log: true
+
+- name: Install or upgrade Agent Identity Fabric (helm)
+  ansible.builtin.command: >-
+    {{ tc_helm }} upgrade --install {{ tc_release }} /var/lib/tossi-aif/deploy/chart
+    -n {{ tc_ns }} -f /var/lib/tossi-aif/deploy/values.yaml --wait --wait-for-jobs --timeout 20m
+  become: "{{ k8s.become }}"
+  when: not ai_same | bool
+
+- name: Every workload rolled out
+  ansible.builtin.command: "{{ tc_kubectl }} -n {{ tc_ns }} rollout status deployment/{{ item }} --timeout=600s"
+  become: "{{ k8s.become }}"
+  changed_when: false
+  loop: [ca-securityorg, ca-businessorg, ca-auditorg, orderer, peer0-securityorg, peer0-businessorg, peer0-auditorg,
+         cc-agentregistry, cc-delegationchain, cc-revocationmgr, keycloak, identity-service, gateway, mcp-demo]

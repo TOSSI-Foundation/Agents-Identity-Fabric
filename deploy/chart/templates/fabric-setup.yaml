@@ -1,0 +1,311 @@
+{{/*
+SPDX-FileCopyrightText: 2026 TOSSI Foundation
+SPDX-License-Identifier: Apache-2.0
+
+The setup Job: the network's identities from its three CAs (scripts/network-up.sh sections 4 to 7 and
+scripts/bootstrap-provisioner.sh), then the genesis block, the channel and the chaincode definitions
+(network-up.sh section 8, create-channel.sh, deploy-cc.sh). Every step is skipped when already done, so the Job
+runs again on each change of the chart or its values without harm.
+*/}}
+{{- $f := .Values.fabric }}
+{{- $caOrgs := list }}{{ $peerOrgs := list }}
+{{- range $f.orgs }}
+{{- $caOrgs = append $caOrgs (printf "%s:%v" .name .ca_port) }}
+{{- $peerOrgs = append $peerOrgs (printf "%s:%s:%v" .name .msp .peer_port) }}
+{{- end }}
+{{/* a new name whenever what it does changes: a Job's pod template cannot be updated in place */}}
+{{- $setup := printf "%s%s%s" (toJson $f) (toJson .Values.images) .Values.chart_digest | sha256sum | trunc 8 }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fabric-setup-{{ $setup }}
+  labels: {{- include "tossi.labels" (list "fabric-setup" $) | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels: {{- include "tossi.labels" (list "fabric-setup" $) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+        - name: crypto
+          image: {{ .Values.images.ca }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          command: ["bash", "-c"]
+          args:
+            - |
+              # The network's identities from its three Fabric CAs: the steps of scripts/network-up.sh (sections 4 to 7) and
+              # scripts/bootstrap-provisioner.sh, with each node's Kubernetes Service name added to its TLS certificate, and a TLS
+              # certificate for each chaincode server. Runs in the setup Job (fabric-ca image) on the data folder (/data).
+              # Done once: the Job writes artifacts/.crypto-done after the genesis block; until then a rerun starts over.
+              set -euo pipefail
+
+              O=/data/organizations
+              A=/data/artifacts
+              if [ -f "$A/.crypto-done" ]; then echo "identities already made"; exit 0; fi
+
+              rm -rf "$O/peerOrganizations" "$O/ordererOrganizations" "$O/chaincode" /data/keystore
+              mkdir -p "$A" /data/keystore
+
+              # the CA in use: ca_use <org> <port>
+              ca_use() {
+                CA=ca-$1 URL=ca-$1:$2 TLS=$O/fabric-ca/$1/tls-cert.pem
+                until [ -f "$TLS" ] && fabric-ca-client getcainfo -u "https://$URL" --tls.certfiles "$TLS" -H /tmp/getcainfo >/dev/null 2>&1; do
+                  echo "waiting for $CA"; sleep 3
+                done
+              }
+
+              enroll() { fabric-ca-client enroll --caname "$CA" --tls.certfiles "$TLS" "$@"; }
+
+              # register <name> <secret> <type> [more flags]; an identity the CA already has is fine
+              register() {
+                local out
+                out=$(fabric-ca-client register --caname "$CA" --tls.certfiles "$TLS" --id.name "$1" --id.secret "$2" --id.type "$3" "${@:4}" 2>&1) \
+                  || grep -q "already registered" <<<"$out" || { echo "$out" >&2; return 1; }
+              }
+
+              # the CA admin's enrollment and the NodeOUs config of the org MSP at $FABRIC_CA_CLIENT_HOME
+              org_msp() {
+                mkdir -p "$FABRIC_CA_CLIENT_HOME"
+                enroll -u "https://admin:${CA_ADMIN_PW}@$URL"
+                local cacert ou
+                cacert=cacerts/$(ls "$FABRIC_CA_CLIENT_HOME/msp/cacerts")
+                {
+                  echo "NodeOUs:"
+                  echo "  Enable: true"
+                  for ou in Client:client Peer:peer Admin:admin Orderer:orderer; do
+                    echo "  ${ou%%:*}OUIdentifier:"
+                    echo "    Certificate: $cacert"
+                    echo "    OrganizationalUnitIdentifier: ${ou#*:}"
+                  done
+                } > "$FABRIC_CA_CLIENT_HOME/msp/config.yaml"
+              }
+
+              # a peer or orderer: node <peers|orderers> <fqdn> <service name> <user> <secret>
+              node() {
+                local d=$FABRIC_CA_CLIENT_HOME/$1/$2
+                enroll -u "https://$4:$5@$URL" -M "$d/msp" --csr.hosts "$2"
+                cp "$FABRIC_CA_CLIENT_HOME/msp/config.yaml" "$d/msp/config.yaml"
+                enroll -u "https://$4:$5@$URL" -M "$d/tls" --enrollment.profile tls --csr.hosts "$2" --csr.hosts "$3" --csr.hosts localhost
+                cp "$d"/tls/signcerts/*.pem "$d/tls/server.crt"
+                cp "$d"/tls/keystore/*_sk "$d/tls/server.key"
+                cp "$d"/tls/tlscacerts/*.pem "$d/tls/ca.crt"
+              }
+
+              # the org's admin user: admin <Admin@domain> <user> <secret>
+              admin() {
+                local m=$FABRIC_CA_CLIENT_HOME/users/$1/msp
+                enroll -u "https://$2:$3@$URL" -M "$m"
+                cp "$FABRIC_CA_CLIENT_HOME/msp/config.yaml" "$m/config.yaml"
+                mkdir -p "$FABRIC_CA_CLIENT_HOME/msp/admincerts"
+                cp "$m"/signcerts/*.pem "$FABRIC_CA_CLIENT_HOME/msp/admincerts/"
+              }
+
+              # --- the peer organizations ---------------------------------------------------------------------------------------
+              for spec in $ORGS; do                          # name:port
+                org=${spec%%:*}
+                ca_use "$org" "${spec#*:}"
+                echo "== $org"
+                export FABRIC_CA_CLIENT_HOME=$O/peerOrganizations/$org.example.com
+                org_msp
+                register peer0 peer0pw peer
+                register "${org}admin" "${org}adminpw" admin
+                node peers "peer0.$org.example.com" "peer0-$org" peer0 peer0pw
+                admin "Admin@$org.example.com" "${org}admin" "${org}adminpw"
+                mkdir -p "$FABRIC_CA_CLIENT_HOME/msp/tlscacerts"
+                cp "$O/fabric-ca/$org/ca-cert.pem" "$FABRIC_CA_CLIENT_HOME/msp/tlscacerts/tlsca.$org.example.com-cert.pem"
+              done
+
+              # --- the orderer organization, from the SecurityOrg CA ------------------------------------------------------------
+              echo "== orderer"
+              ca_use securityorg 7054
+              export FABRIC_CA_CLIENT_HOME=$O/ordererOrganizations/example.com
+              org_msp
+              register orderer ordererpw orderer
+              register ordereradmin ordereradminpw admin
+              node orderers orderer.example.com orderer orderer ordererpw
+              mkdir -p "$FABRIC_CA_CLIENT_HOME/msp/tlscacerts" "$FABRIC_CA_CLIENT_HOME/orderers/orderer.example.com/msp/tlscacerts"
+              cp "$O/fabric-ca/securityorg/ca-cert.pem" "$FABRIC_CA_CLIENT_HOME/msp/tlscacerts/tlsca.example.com-cert.pem"
+              admin Admin@example.com ordereradmin ordereradminpw
+              cp "$O/fabric-ca/securityorg/ca-cert.pem" "$FABRIC_CA_CLIENT_HOME/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem"
+
+              # --- the system provisioner (scripts/bootstrap-provisioner.sh) ----------------------------------------------------
+              echo "== system-provisioner"
+              export FABRIC_CA_CLIENT_HOME=$O/peerOrganizations/securityorg.example.com
+              register system-provisioner "$PROVISIONER_PW" client \
+                --id.attrs "role=system-provisioner:ecert,org=SecurityOrg:ecert,can_register=true:ecert"
+              p=$FABRIC_CA_CLIENT_HOME/users/system-provisioner@securityorg.example.com
+              FABRIC_CA_CLIENT_HOME=$p enroll -u "https://system-provisioner:${PROVISIONER_PW}@$URL"
+              cp "$FABRIC_CA_CLIENT_HOME/msp/config.yaml" "$p/msp/config.yaml"
+              cp "$p"/msp/signcerts/*.pem /data/keystore/provisioner-cert.pem
+              cp "$p"/msp/keystore/*_sk /data/keystore/provisioner-key.pem
+
+              # --- the chaincode servers' TLS certificates (the peers dial cc-<name>:9999) --------------------------------------
+              echo "== chaincode servers"
+              register ccserver ccserverpw client
+              for cc in $CHAINCODES; do
+                d=$O/chaincode/$cc
+                enroll -u "https://ccserver:ccserverpw@$URL" -M "$d" --enrollment.profile tls --csr.hosts "cc-$cc"
+                cp "$d"/signcerts/*.pem "$d/server.crt"
+                cp "$d"/keystore/*_sk "$d/server.key"
+                cp "$d"/tlscacerts/*.pem "$d/ca.crt"
+              done
+
+              # --- modes (scripts/lib-org-perms.sh): certificates readable, keys only by their owner ------------------------------
+              find "$O" -type d -exec chmod 0755 {} +
+              find "$O" -type f \( -name '*.pem' -o -name '*.crt' -o -name config.yaml \) ! -path '*/keystore/*' -exec chmod 0644 {} +
+              find "$O" -type d -name keystore -exec chmod 0700 {} +
+              find "$O" -type f \( -name '*_sk' -o -name '*.key' -o -path '*/keystore/*' \) -exec chmod 0600 {} +
+              # the gateway runs as 65532 and reads the provisioner's key
+              chmod 0755 /data/keystore
+              chmod 0644 /data/keystore/provisioner-cert.pem
+              chgrp 65532 /data/keystore/provisioner-key.pem
+              chmod 0640 /data/keystore/provisioner-key.pem
+              echo "identities made"
+          env:
+            - {name: ORGS, value: {{ join " " $caOrgs | quote }}}
+            - {name: CHAINCODES, value: {{ join " " $f.chaincodes | quote }}}
+          envFrom:
+            - secretRef: {name: fabric-ca-admin}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      containers:
+        - name: channel
+          image: {{ .Values.images.tools }}
+          imagePullPolicy: {{ .Values.images.pull_policy }}
+          command: ["bash", "-c"]
+          args:
+            - |
+              # The genesis block, the channel and the chaincodes: the steps of scripts/network-up.sh (section 8),
+              # scripts/create-channel.sh and scripts/deploy-cc.sh. The chaincodes run as services the peers dial
+              # (chaincode-as-a-service, the cc-<name> Deployments), so each package holds a connection.json, not code.
+              # Runs in the fabric-tools image after the crypto step; every step is skipped when already done.
+              set -euo pipefail
+
+              O=/data/organizations
+              A=/data/artifacts
+              ORDERER=orderer:7050
+              ORDERER_CA=$O/ordererOrganizations/example.com/orderers/orderer.example.com/msp/tlscacerts/tlsca.example.com-cert.pem
+              export CORE_PEER_TLS_ENABLED=true
+
+              # retry <command...>: until it works, for up to five minutes
+              retry() {
+                local n=0
+                until "$@"; do
+                  n=$((n + 1)); [ "$n" -lt 60 ] || return 1
+                  echo "retrying: $1 $2 $3"; sleep 5
+                done
+              }
+
+              wait_tcp() { until (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; do echo "waiting for $1:$2"; sleep 3; done; }
+
+              # act as an org's admin on its peer: as_org <name:msp:port>
+              as_org() {
+                IFS=: read -r org msp port <<<"$1"
+                export CORE_PEER_LOCALMSPID=$msp CORE_PEER_ADDRESS=peer0-$org:$port
+                export CORE_PEER_TLS_ROOTCERT_FILE=$O/peerOrganizations/$org.example.com/peers/peer0.$org.example.com/tls/ca.crt
+                export CORE_PEER_MSPCONFIGPATH=$O/peerOrganizations/$org.example.com/users/Admin@$org.example.com/msp
+              }
+
+              # --- 1. genesis block and channel transactions (with the identities: once) ----------------------------------------
+              if [ ! -f "$A/.crypto-done" ]; then
+                mkdir -p /tmp/cfg
+                cp /config/configtx.yaml /tmp/cfg/configtx.yaml
+                ln -sfn "$O" /tmp/cfg/organizations
+                export FABRIC_CFG_PATH=/tmp/cfg
+                configtxgen -profile AgentTrustGenesis -channelID system-channel -outputBlock "$A/genesis.block"
+                configtxgen -profile AgentTrustChannel -channelID "$CHANNEL" -outputCreateChannelTx "$A/$CHANNEL.tx"
+                for spec in $ORGS; do
+                  IFS=: read -r _ msp _ <<<"$spec"
+                  configtxgen -profile AgentTrustChannel -channelID "$CHANNEL" -outputAnchorPeersUpdate "$A/${msp}anchors.tx" -asOrg "$msp"
+                done
+                unset FABRIC_CFG_PATH
+                rm -f "$A"/.anchors-* "$A/$CHANNEL.block" "$A"/chaincode/*
+                touch "$A/.crypto-done"            # the orderer, the peers and the chaincodes start now
+              fi
+
+              # --- 2. the channel, joined by every peer, with its anchor peers ---------------------------------------------------
+              wait_tcp orderer 7050
+              first=${ORGS%% *}
+              as_org "$first"
+              if [ ! -f "$A/$CHANNEL.block" ]; then
+                get_block() {
+                  peer channel fetch 0 "$A/$CHANNEL.block" -o "$ORDERER" -c "$CHANNEL" --tls --cafile "$ORDERER_CA" 2>/dev/null \
+                    || peer channel create -o "$ORDERER" -c "$CHANNEL" -f "$A/$CHANNEL.tx" --outputBlock "$A/$CHANNEL.block" \
+                         --tls --cafile "$ORDERER_CA"
+                }
+                retry get_block
+              fi
+
+              anchors() {
+                local out
+                out=$(peer channel update -o "$ORDERER" -c "$CHANNEL" -f "$A/${msp}anchors.tx" --tls --cafile "$ORDERER_CA" 2>&1) \
+                  || grep -q "but it is currently at version 1" <<<"$out" || { echo "$out" >&2; return 1; }
+              }
+
+              for spec in $ORGS; do
+                as_org "$spec"
+                wait_tcp "peer0-$org" "$port"
+                joined=$(peer channel list 2>/dev/null || true)
+                grep -qx "$CHANNEL" <<<"$joined" || retry peer channel join -b "$A/$CHANNEL.block"
+                if [ ! -f "$A/.anchors-$msp" ]; then retry anchors; touch "$A/.anchors-$msp"; fi
+                echo "peer0-$org is on $CHANNEL"
+              done
+
+              # --- 3. the chaincodes: packaged, installed on every peer, approved by every org, committed --------------------------
+              mkdir -p "$A/chaincode"
+              for cc in $CHAINCODES; do
+                pkg=$A/chaincode/$cc.tar.gz
+                if [ ! -f "$pkg" ]; then
+                  d=$(mktemp -d)
+                  jq -n --arg address "cc-$cc:9999" --arg root "$(cat "$O/chaincode/$cc/ca.crt")" \
+                    '{address: $address, dial_timeout: "10s", tls_required: true, client_auth_required: false, root_cert: $root}' \
+                    > "$d/connection.json"
+                  jq -n --arg l "${cc}_$CC_VERSION" '{"type": "ccaas", "label": $l}' > "$d/metadata.json"
+                  tar -C "$d" -czf "$d/code.tar.gz" connection.json
+                  tar -C "$d" -czf "$pkg.part" metadata.json code.tar.gz
+                  mv "$pkg.part" "$pkg"
+                fi
+                id=$(peer lifecycle chaincode calculatepackageid "$pkg")
+                printf '%s' "$id" > "$A/chaincode/$cc.id"   # the cc-<name> Deployment starts with this ID
+
+                for spec in $ORGS; do
+                  as_org "$spec"
+                  installed=$(peer lifecycle chaincode queryinstalled 2>&1 || true)
+                  grep -q "$id" <<<"$installed" || retry peer lifecycle chaincode install "$pkg"
+                done
+
+                as_org "$first"
+                committed=$(peer lifecycle chaincode querycommitted -C "$CHANNEL" -n "$cc" 2>&1 || true)
+                if grep -q "Sequence: $CC_SEQUENCE," <<<"$committed"; then echo "$cc is committed"; continue; fi
+
+                peers=()
+                for spec in $ORGS; do
+                  as_org "$spec"
+                  ready=$(peer lifecycle chaincode checkcommitreadiness -C "$CHANNEL" -n "$cc" -v "$CC_VERSION" \
+                            --sequence "$CC_SEQUENCE" --output json 2>/dev/null || echo '{}')
+                  jq -e --arg m "$msp" '.approvals[$m] == true' <<<"$ready" >/dev/null \
+                    || retry peer lifecycle chaincode approveformyorg -o "$ORDERER" --tls --cafile "$ORDERER_CA" -C "$CHANNEL" \
+                         -n "$cc" -v "$CC_VERSION" --package-id "$id" --sequence "$CC_SEQUENCE"
+                  peers+=(--peerAddresses "$CORE_PEER_ADDRESS" --tlsRootCertFiles "$CORE_PEER_TLS_ROOTCERT_FILE")
+                done
+                as_org "$first"
+                retry peer lifecycle chaincode commit -o "$ORDERER" --tls --cafile "$ORDERER_CA" -C "$CHANNEL" \
+                  -n "$cc" -v "$CC_VERSION" --sequence "$CC_SEQUENCE" "${peers[@]}"
+                echo "$cc is committed"
+              done
+              touch "$A/.network-ready"            # identity-service, gateway and mcp-demo start now
+              echo "the network is ready: channel $CHANNEL, chaincodes $CHAINCODES"
+          env:
+            - {name: ORGS, value: {{ join " " $peerOrgs | quote }}}
+            - {name: CHANNEL, value: {{ $f.channel }}}
+            - {name: CHAINCODES, value: {{ join " " $f.chaincodes | quote }}}
+            - {name: CC_VERSION, value: {{ $f.cc_version | quote }}}
+            - {name: CC_SEQUENCE, value: {{ $f.cc_sequence | quote }}}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: configtx, mountPath: /config/configtx.yaml, subPath: configtx.yaml}
+      volumes:
+        {{- include "tossi.dataVolume" . | nindent 8 }}
+        - name: configtx
+          configMap: {name: fabric-setup}
