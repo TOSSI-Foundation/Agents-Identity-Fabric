@@ -54,6 +54,7 @@ spec:
     metadata:
       labels: {{- include "tossi.labels" (list $ca $) | nindent 8 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       containers:
         - name: ca
           image: {{ $.Values.images.ca }}
@@ -102,6 +103,7 @@ spec:
     metadata:
       labels: {{- include "tossi.labels" (list "orderer" $) | nindent 8 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       initContainers: {{- include "tossi.waitFor" (list $ ".crypto-done") | nindent 8 }}
       containers:
         - name: orderer
@@ -168,6 +170,7 @@ spec:
     metadata:
       labels: {{- include "tossi.labels" (list $peer $) | nindent 8 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       initContainers: {{- include "tossi.waitFor" (list $ ".crypto-done") | nindent 8 }}
       containers:
         - name: peer

@@ -29,15 +29,16 @@ images:
   identity_service: docker.io/tossifoundation/aif-identity-service:1.0.0
   mcp_demo: docker.io/tossifoundation/aif-mcp-demo:1.0.0
   chaincode: docker.io/tossifoundation/aif-chaincode:1.0.0     # agentregistry, delegationchain, revocationmgr
-  ca: docker.io/hyperledger/fabric-ca:1.5.21@sha256:45753b198d5a15ee22c3f7ddad6078ac8cf9f06c1afa18bc6b9cfb0904d33bba
-  orderer: docker.io/hyperledger/fabric-orderer:2.5.16@sha256:e322c57331d37e0a35ffae3cb3d3265a0e852211c0f801f2514cc15b964ffc93
-  peer: docker.io/hyperledger/fabric-peer:2.5.16@sha256:09ee75042de9983bfde31ca88a5bf033386351f10a990e4c48264ee50172dee0
-  tools: docker.io/hyperledger/fabric-tools:2.5.16@sha256:1d163b2513453637c2eb8ffe00bfb367f6edb2fb824604818f30646f552c9f42
+  ca: docker.io/tossifoundation/fabric-ca:1.5.21@sha256:386838ffffc62b34aafeb157972988da02a3a2cfcc6933567094b5abc6a9ddde
+  orderer: docker.io/tossifoundation/fabric-orderer:2.5.16@sha256:db1f3d4096d77c799c72c5ac602a6ef0456161048407573116e13a61f08ee071
+  peer: docker.io/tossifoundation/fabric-peer:2.5.16@sha256:3b256410964e087dadc26d78fb49093451d5f4240fe38adaf736796e7a82cffa
+  tools: docker.io/tossifoundation/fabric-tools:2.5.16@sha256:1dcc099c33e201534b837f7f05959d7e8bd086e380ae8b4a92f54ae21c32d62e
   keycloak: docker.io/tossifoundation/keycloak:26.6.3@sha256:f32c4bf7ea2b272534374985217c9c85c2345ca210c119d0faf25583fb7822a7
 
 # --- data ---------------------------------------------------------------------------------------------------------
 # On the server: the CAs, every identity, the ledgers, the provisioner's keystore, the wallet and Keycloak's database.
 # Kept across `make install`; `make remove` deletes it only with remove.data: true.
+node: ""                      # the Kubernetes node every pod runs on; empty: this server's own node, found by its address
 data_dir: /var/lib/tossi-aif/data
 
 # --- Fabric -------------------------------------------------------------------------------------------------------

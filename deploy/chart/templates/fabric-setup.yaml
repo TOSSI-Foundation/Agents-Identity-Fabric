@@ -26,6 +26,7 @@ spec:
     metadata:
       labels: {{- include "tossi.labels" (list "fabric-setup" $) | nindent 8 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       restartPolicy: OnFailure
       initContainers:
         - name: crypto

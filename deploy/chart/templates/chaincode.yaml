@@ -33,6 +33,7 @@ spec:
     metadata:
       labels: {{- include "tossi.labels" (list $cc $) | nindent 8 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       initContainers: {{- include "tossi.waitFor" (list $ (printf "chaincode/%s.id" .)) | nindent 8 }}
       containers:
         - name: chaincode

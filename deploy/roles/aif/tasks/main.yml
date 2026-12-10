@@ -59,10 +59,29 @@
     ai_policy: "{{ ai_policy | default({}) | combine({item | basename: lookup('file', item, rstrip=false)}) }}"
   loop: "{{ query('fileglob', repo_dir ~ '/policy/*.rego') }}"
 
+- name: The Kubernetes nodes with their addresses
+  ansible.builtin.command: >-
+    {{ tc_kubectl }} get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'
+  become: "{{ k8s.become }}"
+  register: ai_nodes
+  changed_when: false
+  when: not (node | default(''))
+- name: This server's node, where every pod runs (they share its data folder, and the host-side tools reach them here)
+  ansible.builtin.set_fact:
+    ai_node: >-
+      {{ node | default('') or (ai_nodes.stdout_lines | map('split') | selectattr(1, 'defined')
+         | selectattr(1, 'equalto', tc_host_ip) | map('first') | first | default(
+           ai_nodes.stdout_lines | map('split') | map('first') | first if ai_nodes.stdout_lines | length == 1 else '')) }}
+- name: The node is known on a cluster of more than one node
+  ansible.builtin.assert:
+    that: ai_node | length > 0 or ai_nodes.stdout_lines | default([]) | length <= 1
+    fail_msg: "This server ({{ tc_host_ip }}) is none of the cluster's nodes: set node in vars/aif.yml"
+    quiet: true
 - name: The values the chart gets
   ansible.builtin.set_fact:
     ai_values:
       images: "{{ images }}"
+      node: "{{ ai_node }}"
       data_dir: "{{ data_dir }}"
       fabric:
         ca_admin_password: "{{ fabric.ca_admin_password }}"

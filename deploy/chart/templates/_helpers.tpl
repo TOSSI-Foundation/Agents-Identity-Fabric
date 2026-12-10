@@ -18,6 +18,15 @@ app: {{ index . 0 }}
 app.kubernetes.io/instance: {{ (index . 1).Release.Name }}
 {{- end }}
 
+{{/*
+The one server every pod runs on (values: node, its Kubernetes node name): they share its data folder, three use its
+network, and the host-side tools reach them on localhost. Empty: no pin (a one-node cluster).
+*/}}
+{{- define "tossi.nodeSelector" -}}
+{{- with .Values.node }}
+nodeSelector: {kubernetes.io/hostname: {{ . | quote }}}
+{{- end }}
+{{- end }}
 {{/* the data folder on the server, as a volume named data */}}
 {{- define "tossi.dataVolume" -}}
 - name: data

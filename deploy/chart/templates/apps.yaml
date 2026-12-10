@@ -104,6 +104,7 @@ spec:
       annotations:
         tossi.org/config: {{ printf "%s%s" (toJson $s.keycloak_env) .Values.files.realm | sha256sum | trunc 16 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       containers:
@@ -148,6 +149,7 @@ spec:
       annotations:
         tossi.org/config: {{ printf "%s%s" (toJson $s.identity_env) (toJson $s.identity_tls) | sha256sum | trunc 16 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       initContainers: {{- include "tossi.waitFor" (list $ ".network-ready") | nindent 8 }}
@@ -228,6 +230,7 @@ spec:
       annotations:
         tossi.org/config: {{ printf "%s%s%s" (toJson .Values.files) (toJson $s.gateway_tls) (toJson $s.mcp_tls) | sha256sum | trunc 16 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       hostAliases:                  # compose's extra_hosts: a downstream tool on this server
@@ -291,6 +294,7 @@ spec:
       annotations:
         tossi.org/config: {{ toJson $s.mcp_tls | sha256sum | trunc 16 }}
     spec:
+      {{- include "tossi.nodeSelector" $ | nindent 6 }}
       initContainers: {{- include "tossi.waitFor" (list $ ".network-ready") | nindent 8 }}
       containers:
         - name: mcp-demo

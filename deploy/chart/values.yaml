@@ -10,12 +10,13 @@ images:
   identity_service: docker.io/tossifoundation/aif-identity-service:1.0.0
   mcp_demo: docker.io/tossifoundation/aif-mcp-demo:1.0.0
   chaincode: docker.io/tossifoundation/aif-chaincode:1.0.0
-  ca: docker.io/hyperledger/fabric-ca:1.5.21
-  orderer: docker.io/hyperledger/fabric-orderer:2.5.16
-  peer: docker.io/hyperledger/fabric-peer:2.5.16
-  tools: docker.io/hyperledger/fabric-tools:2.5.16
+  ca: docker.io/tossifoundation/fabric-ca:1.5.21
+  orderer: docker.io/tossifoundation/fabric-orderer:2.5.16
+  peer: docker.io/tossifoundation/fabric-peer:2.5.16
+  tools: docker.io/tossifoundation/fabric-tools:2.5.16
   keycloak: docker.io/tossifoundation/keycloak:26.6.3
 
+node: ""                 # the Kubernetes node every pod runs on (they share its data folder); empty: no pin
 data_dir: /var/lib/tossi-aif/data
 chart_digest: ""         # the chart's files, hashed: a changed chart runs the setup Job again
 
