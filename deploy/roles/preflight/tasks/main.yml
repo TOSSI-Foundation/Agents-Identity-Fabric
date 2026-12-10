@@ -121,12 +121,30 @@
   changed_when: false
   when: pf_cri | length > 0 and pf_crictl.stdout | trim | length > 0
 
+# An image pinned by digest (repo:tag@sha256:...) is on the node when the node lists repo@sha256:... among its digests;
+# the node's tags never carry the digest, so comparing with them alone pulled every image on every run, and a deploy
+# needed Docker Hub even with all its images on the node (live 12-10: the office's link to Docker Hub down)
+- name: The images the node lacks
+  ansible.builtin.set_fact:
+    pf_missing: >-
+      {%- set raw = pf_have.stdout | default('') -%}{%- set node = (raw if raw is mapping else (raw | from_json if raw | length > 0 else {})).images | default([]) -%}
+      {%- set have = (node | map(attribute='repoTags') | select | flatten | list)
+                     + (node | map(attribute='repoDigests') | select | flatten | list) -%}
+      {%- set out = [] -%}
+      {%- for i in pf_images -%}
+      {%- if '@' in i -%}
+      {%- set key = (i.split('@')[0] | regex_replace(':[^:/]+$', '')) ~ '@' ~ i.split('@')[1] -%}
+      {%- else -%}
+      {%- set key = i -%}
+      {%- endif -%}
+      {%- if key not in have -%}{%- set _ = out.append(i) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out if node else [] }}
+
 - name: Pull the missing images onto the node (one at a time and retried, as a slow registry link times out)
   ansible.builtin.command: "{{ pf_crictl.stdout_lines | first }} --runtime-endpoint unix://{{ pf_cri }} pull {{ item }}"
   become: true
-  loop: >-
-    {{ pf_images | difference((pf_have.stdout | from_json).images | map(attribute='repoTags') | flatten)
-       if (pf_have.stdout | default('')) | length > 0 else [] }}
+  loop: "{{ pf_missing }}"
   register: pf_pull
   until: pf_pull.rc == 0
   retries: 8
