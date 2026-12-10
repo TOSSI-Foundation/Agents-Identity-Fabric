@@ -42,7 +42,7 @@ gateway:
 
 # The repository's files (oauth/realm-export.json, policy/*.rego, cmd/provision-agents/tool-endpoints.yaml)
 files:
-  realm: "{}"
+  realm: "e30="          # base64 of the realm file ("{}")
   policy: {}
   tool_routes: ""
 

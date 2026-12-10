@@ -86,7 +86,7 @@ metadata:
   name: keycloak-realm
   labels: {{- include "tossi.labels" (list "keycloak" $) | nindent 4 }}
 data:
-  realm-export.json: {{ .Values.files.realm | quote }}
+  realm-export.json: {{ .Values.files.realm | b64dec | quote }}
 ---
 apiVersion: v1
 kind: ConfigMap

@@ -91,7 +91,8 @@
         env: "{{ gateway.env }}"
         downstream_ca: "{{ lookup('file', gateway.downstream_ca_file, rstrip=false) if gateway.downstream_ca_file | default('') else '' }}"
       files:
-        realm: "{{ lookup('file', repo_dir ~ '/oauth/realm-export.json') }}"
+        # base64: a value that looks like JSON is turned into a dict by Ansible, and the chart then wrote map[...] (live 12-10)
+        realm: "{{ lookup('file', repo_dir ~ '/oauth/realm-export.json', rstrip=false) | b64encode }}"
         tool_routes: "{{ lookup('file', repo_dir ~ '/cmd/provision-agents/tool-endpoints.yaml', rstrip=false) }}"
         policy: "{{ ai_policy }}"
       secrets:
@@ -141,6 +142,22 @@
   no_log: true
 
 - name: The running release's state
+  ansible.builtin.command: "{{ tc_helm }} -n {{ tc_ns }} status {{ tc_release }} -o json"
+  become: "{{ k8s.become }}"
+  register: ai_status
+  changed_when: false
+  failed_when: false
+
+- name: A release a stopped deploy left half-done (Helm refuses any other operation on it while it is pending)
+  ansible.builtin.command: >-
+    {{ tc_helm }} -n {{ tc_ns }} {{ ('uninstall ' if ai_state == 'pending-install' else 'rollback ') ~ tc_release }} --wait
+  vars:
+    ai_state: "{{ (ai_status.stdout | from_json).info.status if ai_status.rc == 0 else '' }}"
+  become: "{{ k8s.become }}"
+  when: ai_state in ['pending-install', 'pending-upgrade', 'pending-rollback']
+  register: ai_unstuck
+
+- name: The release's state after that
   ansible.builtin.command: "{{ tc_helm }} -n {{ tc_ns }} status {{ tc_release }} -o json"
   become: "{{ k8s.become }}"
   register: ai_status
