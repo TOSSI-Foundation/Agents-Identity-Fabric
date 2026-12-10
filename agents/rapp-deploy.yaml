@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+name: rapp-deploy
+display_name: "rApp Deployment Agent"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - csar.validate
+  - csar.inspect
+  - csar.reissue_element_ids
+  - chart.list
+  - chart.get
+  - chart.publish
+  - chart.delete
+  - registry.image_exists
+  - rapp.list
+  - rapp.get
+  - rapp.commission
+  - rapp.prime
+  - rapp.instance_create
+  - rapp.instance_get
+  - rapp.instance_deploy
+  - rapp.instance_undeploy
+  - rapp.instance_delete
+  - rapp.deprime
+  - rapp.delete
+  - acm.list_instances
+  - acm.get_instance
+  - acm.list_compositions
+  - sme.clear_registrations
+  - deploy.list_runs
+  - deploy.request_csar
+  - deploy.request_undeploy
+  - app.list
+  - app.enable
+  - app.disable
+  - app.initialize
+  - app.deinitialize
+  - app.deploy
+  - app.undeploy
+  - app.delete
+  - app.footprint
+  - app.clear_leftovers
+  - app.remove_unmanaged
+  - acm.release_instance
+  - k8s.get_pod
+  - k8s.get_pod_logs
+  - k8s.list_deployments
+  - k8s.get_deployment
+  - k8s.get_configmap
+  - smo.r1_readiness
+  - llm.diagnose
+
+tools:
+  - csar.validate
+  - csar.inspect
+  - csar.reissue_element_ids
+  - chart.list
+  - chart.get
+  - chart.publish
+  - chart.delete
+  - registry.image_exists
+  - rapp.list
+  - rapp.get
+  - rapp.commission
+  - rapp.prime
+  - rapp.instance_create
+  - rapp.instance_get
+  - rapp.instance_deploy
+  - rapp.instance_undeploy
+  - rapp.instance_delete
+  - rapp.deprime
+  - rapp.delete
+  - acm.list_instances
+  - acm.get_instance
+  - acm.list_compositions
+  - sme.clear_registrations
+  - deploy.list_runs
+  - deploy.request_csar
+  - deploy.request_undeploy
+  - app.list
+  - app.enable
+  - app.disable
+  - app.initialize
+  - app.deinitialize
+  - app.deploy
+  - app.undeploy
+  - app.delete
+  - app.footprint
+  - app.clear_leftovers
+  - app.remove_unmanaged
+  - acm.release_instance
+  - k8s.get_pod
+  - k8s.get_pod_logs
+  - k8s.list_deployments
+  - k8s.get_deployment
+  - k8s.get_configmap
+  - smo.r1_readiness
+  - llm.diagnose
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: rapp-deploy

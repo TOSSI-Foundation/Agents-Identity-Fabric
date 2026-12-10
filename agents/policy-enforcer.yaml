@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# Policy Enforcer — A1 policies → Near-RT RIC via PMS
+# Generated from UNMS AGENT_GRANTS['policy-enforcer'] (11 tools, 1 destructive: a1.delete_policy).
+name: policy-enforcer
+display_name: "Policy Enforcer"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - a1.list_rics
+  - a1.get_ric
+  - a1.list_policy_types
+  - a1.get_policy_type
+  - a1.list_policies
+  - a1.get_policy
+  - a1.get_policy_status
+  - a1.pms_status
+  - a1.create_policy
+  - a1.delete_policy
+  - k8s.get_pod_logs
+  - k8s.list_pods
+  - k8s.get_pod
+  - rapp.list
+  - rapp.instance_get
+  - rapp.get
+
+tools:
+  - a1.list_rics
+  - a1.get_ric
+  - a1.list_policy_types
+  - a1.get_policy_type
+  - a1.list_policies
+  - a1.get_policy
+  - a1.get_policy_status
+  - a1.pms_status
+  - a1.create_policy
+  - a1.delete_policy
+  - k8s.get_pod_logs
+  - k8s.list_pods
+  - k8s.get_pod
+  - rapp.list
+  - rapp.instance_get
+  - rapp.get
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: policy-enforcer

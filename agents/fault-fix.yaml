@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+name: fault-fix
+display_name: "Fault Remediation Agent"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - obs.list_alerts
+  - obs.prom_query
+  - obs.loki_query
+  - smo.component_health
+  - smo.health_history
+  - k8s.list_pods
+  - k8s.get_pod
+  - k8s.pod_events
+  - k8s.get_pod_logs
+  - k8s.list_deployments
+  - k8s.get_deployment
+  - k8s.get_statefulset_pods
+  - k8s.get_configmap
+  - node.disk_report
+  - k8s.clear_failed_pods
+  - k8s.delete_pod
+  - k8s.restart_deployment
+  - k8s.restart_statefulset
+  - k8s.scale_workload
+  - node.prune_images
+  - audit.write
+  - acm.list_instances
+  - app.footprint
+  - app.clear_leftovers
+  - app.remove_unmanaged
+  - acm.release_instance
+
+tools:
+  - obs.list_alerts
+  - obs.prom_query
+  - obs.loki_query
+  - smo.component_health
+  - smo.health_history
+  - k8s.list_pods
+  - k8s.get_pod
+  - k8s.pod_events
+  - k8s.get_pod_logs
+  - k8s.list_deployments
+  - k8s.get_deployment
+  - k8s.get_statefulset_pods
+  - k8s.get_configmap
+  - node.disk_report
+  - k8s.clear_failed_pods
+  - k8s.delete_pod
+  - k8s.restart_deployment
+  - k8s.restart_statefulset
+  - k8s.scale_workload
+  - node.prune_images
+  - audit.write
+  - acm.list_instances
+  - app.footprint
+  - app.clear_leftovers
+  - app.remove_unmanaged
+  - acm.release_instance
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: fault-fix

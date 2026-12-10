@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# Health & Diagnostics Agent — SMO health · log triage · root-cause
+# Generated from UNMS AGENT_GRANTS['health-diag'] (21 tools, 3 destructive: k8s.restart_deployment, k8s.delete_pod, node.prune_images).
+name: health-diag
+display_name: "Health & Diagnostics Agent"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - smo.component_health
+  - smo.health_history
+  - k8s.list_pods
+  - k8s.get_pod
+  - k8s.get_pod_logs
+  - k8s.list_services
+  - k8s.list_deployments
+  - k8s.get_deployment
+  - k8s.get_statefulset_pods
+  - k8s.get_configmap
+  - obs.prom_query
+  - obs.prom_query_range
+  - obs.list_alerts
+  - obs.loki_query
+  - acm.list_instances
+  - k8s.restart_deployment
+  - k8s.delete_pod
+  - node.disk_report
+  - node.prune_images
+  - audit.write
+  - llm.diagnose
+
+tools:
+  - smo.component_health
+  - smo.health_history
+  - k8s.list_pods
+  - k8s.get_pod
+  - k8s.get_pod_logs
+  - k8s.list_services
+  - k8s.list_deployments
+  - k8s.get_deployment
+  - k8s.get_statefulset_pods
+  - k8s.get_configmap
+  - obs.prom_query
+  - obs.prom_query_range
+  - obs.list_alerts
+  - obs.loki_query
+  - acm.list_instances
+  - k8s.restart_deployment
+  - k8s.delete_pod
+  - node.disk_report
+  - node.prune_images
+  - audit.write
+  - llm.diagnose
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: health-diag

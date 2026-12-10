@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# SLA Manager — slice-SLA assurance · capacity
+# Generated from UNMS AGENT_GRANTS['sla-manager'] (11 tools, read/build only).
+name: sla-manager
+display_name: "SLA Manager"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - kpi.list_buckets
+  - kpi.list_measurements
+  - kpi.recent
+  - kpi.query
+  - a1.list_rics
+  - a1.list_policies
+  - a1.get_policy_status
+  - dme.list_jobs
+  - dme.get_job_status
+  - audit.write
+  - llm.diagnose
+  - dme.create_job
+  - dme.get_job
+  - dme.list_producers
+  - dme.get_producer
+  - dme.get_producer_status
+  - dme.list_types
+  - dme.delete_job
+  - dme.ics_status
+
+tools:
+  - kpi.list_buckets
+  - kpi.list_measurements
+  - kpi.recent
+  - kpi.query
+  - a1.list_rics
+  - a1.list_policies
+  - a1.get_policy_status
+  - dme.list_jobs
+  - dme.get_job_status
+  - audit.write
+  - llm.diagnose
+  - dme.create_job
+  - dme.get_job
+  - dme.list_producers
+  - dme.get_producer
+  - dme.get_producer_status
+  - dme.list_types
+  - dme.delete_job
+  - dme.ics_status
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: sla-manager

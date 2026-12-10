@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# Anomaly Detection Agent — standing watch · proactive alerting
+# Generated from UNMS AGENT_GRANTS['anomaly'] (23 tools, read plus audit.write and llm.diagnose).
+name: anomaly
+display_name: "Anomaly Detection Agent"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - kpi.list_buckets
+  - kpi.list_measurements
+  - kpi.recent
+  - kpi.query
+  - obs.prom_query
+  - obs.prom_query_range
+  - obs.list_alerts
+  - obs.loki_query
+  - smo.component_health
+  - smo.health_history
+  - k8s.list_pods
+  - k8s.get_pod
+  - k8s.get_pod_logs
+  - dme.list_jobs
+  - dme.get_job_status
+  - dme.get_producer_status
+  - dme.ics_status
+  - rapp.list
+  - audit.query
+  - a1.list_policies
+  - a1.get_policy_status
+  - node.disk_report
+  - audit.write
+  - llm.diagnose
+
+tools:
+  - kpi.list_buckets
+  - kpi.list_measurements
+  - kpi.recent
+  - kpi.query
+  - obs.prom_query
+  - obs.prom_query_range
+  - obs.list_alerts
+  - obs.loki_query
+  - smo.component_health
+  - smo.health_history
+  - k8s.list_pods
+  - k8s.get_pod
+  - k8s.get_pod_logs
+  - dme.list_jobs
+  - dme.get_job_status
+  - dme.get_producer_status
+  - dme.ics_status
+  - rapp.list
+  - audit.query
+  - a1.list_policies
+  - a1.get_policy_status
+  - node.disk_report
+  - audit.write
+  - llm.diagnose
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: anomaly

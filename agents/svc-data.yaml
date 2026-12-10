@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# Service & Data Monitoring — DME/SME plane · rApp alerts & services
+# Generated from UNMS AGENT_GRANTS['svc-data'] (15 tools, 1 destructive: dme.delete_job).
+name: svc-data
+display_name: "Service & Data Monitoring"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - dme.list_producers
+  - dme.get_producer
+  - dme.get_producer_status
+  - dme.list_types
+  - dme.list_jobs
+  - dme.get_job
+  - dme.get_job_status
+  - dme.ics_status
+  - dme.create_job
+  - dme.delete_job
+  - sme.list_service_apis
+  - sme.list_kong_services
+  - sme.list_kong_routes
+  - k8s.get_pod_logs
+  - audit.write
+
+tools:
+  - dme.list_producers
+  - dme.get_producer
+  - dme.get_producer_status
+  - dme.list_types
+  - dme.list_jobs
+  - dme.get_job
+  - dme.get_job_status
+  - dme.ics_status
+  - dme.create_job
+  - dme.delete_job
+  - sme.list_service_apis
+  - sme.list_kong_services
+  - sme.list_kong_routes
+  - k8s.get_pod_logs
+  - audit.write
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: svc-data

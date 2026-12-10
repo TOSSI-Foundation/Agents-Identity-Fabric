@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 TOSSI Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# Reporting Agent — digests · postmortems · change logs
+# Generated from UNMS AGENT_GRANTS['reporting'] (12 tools, read/build only).
+name: reporting
+display_name: "Reporting Agent"
+provider: custom
+model: gemma3:27b-it-qat
+
+scope:
+  - audit.query
+  - rapp.list
+  - smo.component_health
+  - smo.health_history
+  - a1.list_policies
+  - dme.list_jobs
+  - k8s.list_pods
+  - deploy.list_runs
+  - report.generate
+  - report.configure
+  - report.render
+  - report.publish
+  - report.list
+  - llm.diagnose
+  - k8s.get_pod
+
+tools:
+  - audit.query
+  - rapp.list
+  - smo.component_health
+  - smo.health_history
+  - a1.list_policies
+  - dme.list_jobs
+  - k8s.list_pods
+  - deploy.list_runs
+  - report.generate
+  - report.configure
+  - report.render
+  - report.publish
+  - report.list
+  - llm.diagnose
+  - k8s.get_pod
+
+max_delegation_depth: 1
+delegation_expires_hours: 720
+owner: __UNMS_OWNER__        # set at deploy: the human owner of UNMS's agents (an email), recorded on the ledger
+
+tags:
+  - environment: production
+  - role: reporting
