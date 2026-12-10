@@ -44,5 +44,5 @@
     msg:
       - "Fabric: 3 CAs, orderer, 3 peers on channel agent-trust-channel; chaincodes agentregistry, delegationchain, revocationmgr"
       - "Keycloak http://localhost:8080 | identity-service https://localhost:8082 (mTLS) | gateway https://{{ tc_host_ip }}:9090"
-      - "Next, as with docker compose: make provision (in the repository)"
+      - "Next, as with docker compose: KC_URL_MGMT=http://localhost:{{ keycloak.management_port }} make provision (in the repository)"
       - "Logs: kubectl -n {{ tc_ns }} logs deploy/<keycloak|identity-service|gateway|mcp-demo|orderer|peer0-securityorg>"

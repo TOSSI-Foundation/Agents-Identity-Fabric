@@ -260,9 +260,11 @@ spec:
             {{- end }}
             - name: KEYCLOAK_GATEWAY_SECRET
               valueFrom: {secretKeyRef: {name: gateway-keycloak, key: KEYCLOAK_GATEWAY_SECRET}}
-          startupProbe: {tcpSocket: {port: 9090}, periodSeconds: 5, failureThreshold: 60}
-          readinessProbe: {tcpSocket: {port: 9090}, periodSeconds: 10, failureThreshold: 3}
-          livenessProbe: {tcpSocket: {port: 9090}, periodSeconds: 10, failureThreshold: 6}
+          # its plain-HTTP metrics (127.0.0.1:9091): a bare TCP probe of the TLS port 9090 made the gateway log
+          # "TLS handshake error ... EOF" twice every 10 s (live 12-10)
+          startupProbe: {httpGet: {host: 127.0.0.1, path: /metrics, port: 9091}, periodSeconds: 5, failureThreshold: 60}
+          readinessProbe: {httpGet: {host: 127.0.0.1, path: /metrics, port: 9091}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {host: 127.0.0.1, path: /metrics, port: 9091}, periodSeconds: 10, failureThreshold: 6}
           volumeMounts:
             - {name: data, mountPath: /app/ca, subPath: organizations/fabric-ca/securityorg, readOnly: true}
             - {name: data, mountPath: /app/keystore, subPath: keystore, readOnly: true}

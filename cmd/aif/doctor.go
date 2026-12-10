@@ -23,7 +23,12 @@ func cmdDoctor(root string) error {
 		idClient = client // fall back to plain probe; the check will just report failure
 	}
 
-	check("Keycloak", func() error { return getOK(client, "http://localhost:9000/health/ready") })
+	// KC_URL_MGMT: Keycloak's management address, as scripts/provision.sh reads it (the Kubernetes deploy moves the port)
+	kcMgmt := os.Getenv("KC_URL_MGMT")
+	if kcMgmt == "" {
+		kcMgmt = "http://localhost:9000"
+	}
+	check("Keycloak", func() error { return getOK(client, kcMgmt+"/health/ready") })
 	check("identity-service", func() error { return getOK(idClient, identityBaseURL(root)+"/health") })
 	check("gateway", func() error { return getOK(client, "http://localhost:9091/metrics") })
 
