@@ -51,6 +51,7 @@ fabric:
 # --- gateway ------------------------------------------------------------------------------------------------------
 # Its environment beyond the fixed paths (docker-compose.yml's ${...} settings)
 gateway:
+  downstream_ca_file: ""      # a certificate file on this server the gateway trusts for DOWNSTREAM_URL; empty: the MCP demo's
   env:
     DOWNSTREAM_URL: https://mcp-demo:8181   # the MCP server the gateway forwards to
     TOOL_ROUTES_PATH: ""                    # /app/tool-routes.yaml: routes per tool (cmd/provision-agents/tool-endpoints.yaml)

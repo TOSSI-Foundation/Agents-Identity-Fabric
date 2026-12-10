@@ -67,6 +67,18 @@ type: Opaque
 stringData:
   server.crt: {{ $s.mcp_tls.crt | quote }}
   server.key: {{ $s.mcp_tls.key | quote }}
+{{- if .Values.gateway.downstream_ca }}
+---
+# the certificate the gateway trusts for its downstream when that is not the MCP demo (a tool server of its own)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gateway-downstream-ca
+  labels: {{- include "tossi.labels" (list "gateway" $) | nindent 4 }}
+type: Opaque
+stringData:
+  ca.crt: {{ .Values.gateway.downstream_ca | quote }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -228,7 +240,7 @@ spec:
     metadata:
       labels: {{- include "tossi.labels" (list "gateway" $) | nindent 8 }}
       annotations:
-        tossi.org/config: {{ printf "%s%s%s" (toJson .Values.files) (toJson $s.gateway_tls) (toJson $s.mcp_tls) | sha256sum | trunc 16 }}
+        tossi.org/config: {{ printf "%s%s%s%s" (toJson .Values.files) (toJson $s.gateway_tls) (toJson $s.mcp_tls) (.Values.gateway.downstream_ca | default "") | sha256sum | trunc 16 }}
     spec:
       {{- include "tossi.nodeSelector" $ | nindent 6 }}
       hostNetwork: true
@@ -264,8 +276,12 @@ spec:
           configMap: {name: gateway-files}
         - name: tls
           secret: {secretName: gateway-tls, defaultMode: 0440}
-        - name: mcp-ca
+        - name: mcp-ca                # what DOWNSTREAM_CA (/app/mcp-ca/server.crt) names: the MCP demo's, or gateway.downstream_ca
+          {{- if .Values.gateway.downstream_ca }}
+          secret: {secretName: gateway-downstream-ca, items: [{key: ca.crt, path: server.crt}]}
+          {{- else }}
           secret: {secretName: mcp-demo-tls, items: [{key: server.crt, path: server.crt}]}
+          {{- end }}
 ---
 # --- mcp-demo (compose: mcp-demo) -------------------------------------------------------------------------------
 apiVersion: v1

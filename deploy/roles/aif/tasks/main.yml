@@ -87,7 +87,9 @@
         ca_admin_password: "{{ fabric.ca_admin_password }}"
         provisioner_password: "{{ fabric.provisioner_password }}"
         configtx: "{{ lookup('file', repo_dir ~ '/network/configtx.yaml', rstrip=false) }}"
-      gateway: {env: "{{ gateway.env }}"}
+      gateway:
+        env: "{{ gateway.env }}"
+        downstream_ca: "{{ lookup('file', gateway.downstream_ca_file, rstrip=false) if gateway.downstream_ca_file | default('') else '' }}"
       files:
         realm: "{{ lookup('file', repo_dir ~ '/oauth/realm-export.json') }}"
         tool_routes: "{{ lookup('file', repo_dir ~ '/cmd/provision-agents/tool-endpoints.yaml', rstrip=false) }}"

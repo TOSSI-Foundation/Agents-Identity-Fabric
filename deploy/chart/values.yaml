@@ -38,6 +38,7 @@ fabric:
 
 gateway:
   env: {}
+  downstream_ca: ""      # PEM: the certificate the gateway trusts for its downstream; empty: the MCP demo's
 
 # The repository's files (oauth/realm-export.json, policy/*.rego, cmd/provision-agents/tool-endpoints.yaml)
 files:
