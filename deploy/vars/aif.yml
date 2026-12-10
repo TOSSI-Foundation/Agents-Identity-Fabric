@@ -25,10 +25,10 @@ k8s:
 # CHANGE ME: pin each one with its @sha256 digest once published.
 images:
   pull_policy: IfNotPresent
-  gateway: docker.io/tossifoundation/aif-gateway:1.0.0
-  identity_service: docker.io/tossifoundation/aif-identity-service:1.0.0
-  mcp_demo: docker.io/tossifoundation/aif-mcp-demo:1.0.0
-  chaincode: docker.io/tossifoundation/aif-chaincode:1.0.0     # agentregistry, delegationchain, revocationmgr
+  gateway: docker.io/tossifoundation/aif-gateway:1.0.0@sha256:d5ebfd4f2c1b8eaf6880a73f03fa661418d279e1c4ebfbc20dbb62f5e1ec00cd
+  identity_service: docker.io/tossifoundation/aif-identity-service:1.0.0@sha256:b18c9e1c6b6a9c6d507230622c3e4eeb790749cb4310203fbb3d9ac8acae107f
+  mcp_demo: docker.io/tossifoundation/aif-mcp-demo:1.0.0@sha256:0e22cf4e93adde50c62adf950ddd668232882a094268458b1a5159ef67a0835a
+  chaincode: docker.io/tossifoundation/aif-chaincode:1.0.0@sha256:4553f59971ab8dd5da8568837083f14ce3da30dbc67d2b952cad7af91541a578     # agentregistry, delegationchain, revocationmgr
   ca: docker.io/tossifoundation/fabric-ca:1.5.21@sha256:386838ffffc62b34aafeb157972988da02a3a2cfcc6933567094b5abc6a9ddde
   orderer: docker.io/tossifoundation/fabric-orderer:2.5.16@sha256:db1f3d4096d77c799c72c5ac602a6ef0456161048407573116e13a61f08ee071
   peer: docker.io/tossifoundation/fabric-peer:2.5.16@sha256:3b256410964e087dadc26d78fb49093451d5f4240fe38adaf736796e7a82cffa
