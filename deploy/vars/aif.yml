@@ -50,6 +50,11 @@ fabric:
 
 # --- gateway ------------------------------------------------------------------------------------------------------
 # Its environment beyond the fixed paths (docker-compose.yml's ${...} settings)
+keycloak:
+  # Keycloak's health/metrics port on the server's network. Not 9000: a service can claim this server's IP on it
+  # (the core's AMF does, externalIPs), and then Kubernetes sends the server's :9000 to that service (live 12-10)
+  management_port: 9876
+
 gateway:
   downstream_ca_file: ""      # a certificate file on this server the gateway trusts for DOWNSTREAM_URL; empty: the MCP demo's
   env:

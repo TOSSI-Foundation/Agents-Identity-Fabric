@@ -14,8 +14,8 @@
   become: "{{ k8s.become }}"
   changed_when: false
 
-- name: Keycloak is ready (http://localhost:9000/health/ready)
-  ansible.builtin.uri: {url: "http://127.0.0.1:9000/health/ready"}
+- name: Keycloak is ready (its management port, /health/ready)
+  ansible.builtin.uri: {url: "http://127.0.0.1:{{ keycloak.management_port }}/health/ready"}
   register: ve_kc
   retries: 12
   delay: 5

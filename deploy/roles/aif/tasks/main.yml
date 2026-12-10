@@ -83,6 +83,8 @@
       images: "{{ images }}"
       node: "{{ ai_node }}"
       data_dir: "{{ data_dir }}"
+      keycloak:
+        management_port: "{{ keycloak.management_port | int }}"
       fabric:
         ca_admin_password: "{{ fabric.ca_admin_password }}"
         provisioner_password: "{{ fabric.provisioner_password }}"

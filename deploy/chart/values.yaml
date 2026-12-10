@@ -40,6 +40,9 @@ gateway:
   env: {}
   downstream_ca: ""      # PEM: the certificate the gateway trusts for its downstream; empty: the MCP demo's
 
+keycloak:
+  management_port: 9876   # health/metrics on the server's network (vars/aif.yml)
+
 # The repository's files (oauth/realm-export.json, policy/*.rego, cmd/provision-agents/tool-endpoints.yaml)
 files:
   realm: "e30="          # base64 of the realm file ("{}")

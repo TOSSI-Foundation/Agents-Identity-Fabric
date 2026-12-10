@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 TOSSI Foundation
 SPDX-License-Identifier: Apache-2.0
 
 The application tier of docker-compose.yml: Keycloak, identity-service, gateway, mcp-demo. Keycloak, identity-service
-and the gateway run on the server's own network with compose's ports (8080/9000, 127.0.0.1:8082, 9090 and
+and the gateway run on the server's own network with compose's ports (8080 and the management port, 127.0.0.1:8082, 9090 and
 127.0.0.1:9091), because the host-side tools (make provision, the aif CLI, the SDK) reach them on localhost.
 mcp-demo stays inside the cluster, as in compose. roles/provision then gives Keycloak's gateway-introspect client the
 secret made here (gateway-keycloak), as scripts/gen-gateway-secret.sh does with docker exec.
@@ -128,14 +128,15 @@ spec:
             - secretRef: {name: keycloak-admin}
           env:
             - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_HTTP_MANAGEMENT_PORT, value: {{ .Values.keycloak.management_port | int | quote }}}
             - {name: KC_METRICS_ENABLED, value: "true"}
             - {name: KC_HOSTNAME, value: localhost}
           ports:
             - {name: http, containerPort: 8080}
-            - {name: management, containerPort: 9000}
-          startupProbe: {httpGet: {path: /health/started, port: 9000}, periodSeconds: 5, failureThreshold: 120}
-          readinessProbe: {httpGet: {path: /health/ready, port: 9000}, periodSeconds: 10, failureThreshold: 3}
-          livenessProbe: {httpGet: {path: /health/live, port: 9000}, periodSeconds: 10, failureThreshold: 6}
+            - {name: management, containerPort: {{ .Values.keycloak.management_port | int }}}
+          startupProbe: {httpGet: {path: /health/started, port: {{ .Values.keycloak.management_port | int }}}, periodSeconds: 5, failureThreshold: 120}
+          readinessProbe: {httpGet: {path: /health/ready, port: {{ .Values.keycloak.management_port | int }}}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /health/live, port: {{ .Values.keycloak.management_port | int }}}, periodSeconds: 10, failureThreshold: 6}
           volumeMounts:
             - {name: data, mountPath: /opt/keycloak/data/h2, subPath: keycloak}
             - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}

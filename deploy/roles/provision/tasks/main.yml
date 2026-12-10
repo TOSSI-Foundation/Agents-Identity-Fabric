@@ -7,7 +7,7 @@
 # a second run writes nothing.
 
 - name: Keycloak is ready
-  ansible.builtin.uri: {url: "http://127.0.0.1:9000/health/ready"}
+  ansible.builtin.uri: {url: "http://127.0.0.1:{{ keycloak.management_port }}/health/ready"}
   register: pv_ready
   until: pv_ready.status == 200
   retries: 60

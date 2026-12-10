@@ -55,8 +55,8 @@
   changed_when: false
   failed_when: false
 
-- name: Listeners on Keycloak's (8080, 9000), identity-service's (8082) and the gateway's (9090, 9091) ports
-  ansible.builtin.shell: "ss -Hlnt | awk '{print $4}' | grep -E ':(8080|9000|8082|9090|9091)$' || true"
+- name: Listeners on Keycloak's (8080 and its management port), identity-service's (8082) and the gateway's (9090, 9091) ports
+  ansible.builtin.shell: "ss -Hlnt | awk '{print $4}' | grep -E ':(8080|{{ keycloak.management_port }}|8082|9090|9091)$' || true"
   become: true
   register: pf_ports
   changed_when: false
@@ -70,6 +70,32 @@
       compose stack: make down in the repository) and run again
     quiet: true
   when: pf_ours.rc != 0
+
+- name: Services that claim this server's IP on the stack's ports (externalIPs)
+  ansible.builtin.command: "{{ tc_kubectl }} get svc -A -o json"
+  become: "{{ k8s.become }}"
+  register: pf_svcs
+  changed_when: false
+
+# Kubernetes sends every connection to such an IP:port to the service, before any program on the server sees it:
+# the pods on the server's network would be unreachable there (live 12-10: the core's AMF on :9000, Keycloak never ready)
+- name: No service claims them
+  vars:
+    pf_mine: "{{ [8080, keycloak.management_port | int, 8082, 9090, 9091] }}"
+    pf_ips: "{{ ansible_all_ipv4_addresses | default([]) + ['127.0.0.1'] }}"
+    pf_taken: >-
+      {%- set out = [] -%}
+      {%- for s in (pf_svcs.stdout | from_json)['items'] if (s.spec.externalIPs | default([])) | intersect(pf_ips) -%}
+      {%- for p in s.spec.ports | default([]) if p.port in pf_mine -%}
+      {%- set _ = out.append(s.metadata.namespace ~ '/' ~ s.metadata.name ~ ' :' ~ p.port) -%}
+      {%- endfor -%}{%- endfor -%}{{ out }}
+  ansible.builtin.assert:
+    that: pf_taken | length == 0
+    fail_msg: >-
+      A Kubernetes service claims this server's IP on a port of the stack ({{ pf_taken | join(', ') }}): connections
+      there go to that service. Move the stack's port in vars/aif.yml (keycloak.management_port) or the service's.
+    quiet: true
+  when: pf_svcs.rc == 0
 
 # --- images ---------------------------------------------------------------------------------------------------------
 - name: The node's container runtime socket
